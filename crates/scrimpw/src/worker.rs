@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 use scrimp_core::{
     Action, CSV_HEADER, Control, Event, FailReason, Job, JobError, JobRequest, Mode, Outcome, Report, Settings, Target,
     admin_jobs_folder, csv_folder_row, csv_row, format_count, format_size, has_waiting, jobs_folder, take_next,
-    worker_lock_name,
+    waiting, worker_lock_name,
 };
 use scrimp_win::ui::{self, Button, Finish, ProgressView};
 
@@ -33,7 +33,7 @@ pub fn main(args: &Args) -> ExitCode {
             Err(_) => return ExitCode::from(5),
         };
         while let Some((_, job)) = take_next(&folder) {
-            run(job, args);
+            run(job, args, &folder);
         }
         drop(lock);
         // A job may have arrived while letting go, after a new worker saw
@@ -205,11 +205,15 @@ pub(crate) struct Places {
     pub first_use_note: Option<PathBuf>,
     /// Where Try Again as Administrator puts its job.
     pub admin_jobs: Option<PathBuf>,
+    /// The folder this worker takes jobs from, so progress can say how many
+    /// more are waiting.
+    pub jobs: Option<PathBuf>,
 }
 
 impl Places {
-    fn usual() -> Places {
+    fn usual(jobs: &Path) -> Places {
         Places {
+            jobs: Some(jobs.to_path_buf()),
             first_use_note: std::env::var_os("LOCALAPPDATA")
                 .map(|d| Path::new(&d).join("Scrimp").join("first-use-seen")),
             admin_jobs: admin_jobs_folder(),
@@ -217,11 +221,11 @@ impl Places {
     }
 }
 
-fn run(job: Result<JobRequest, JobError>, args: &Args) {
+fn run(job: Result<JobRequest, JobError>, args: &Args, jobs: &Path) {
     if args.quiet {
-        run_on(job, &Quiet, &Places::usual(), true);
+        run_on(job, &Quiet, &Places::usual(jobs), true);
     } else {
-        run_on(job, &Dialogs, &Places::usual(), false);
+        run_on(job, &Dialogs, &Places::usual(jobs), false);
     }
 }
 
@@ -317,7 +321,7 @@ pub(crate) fn run_on(job: Result<JobRequest, JobError>, screen: &dyn Screen, pla
             let state = live.lock().unwrap_or_else(PoisonError::into_inner);
             ProgressView {
                 headline: headline.clone(),
-                detail: state.detail(control.is_cancelled()),
+                detail: state.detail(control.is_cancelled(), places.jobs.as_deref().map_or(0, waiting)),
                 finished: state.finished,
             }
         };
@@ -677,7 +681,10 @@ impl Live {
         }
     }
 
-    fn detail(&self, stopping: bool) -> String {
+    /// The progress text. `more` is how many jobs are waiting behind this
+    /// one, so choosing Scrimp Compress again while it works visibly does
+    /// something.
+    fn detail(&self, stopping: bool, more: usize) -> String {
         let files = if self.files == 1 {
             "1 file".to_string()
         } else {
@@ -697,7 +704,12 @@ impl Live {
         } else {
             self.last.as_ref().map_or_else(String::new, |l| format!("\nLast: {l}"))
         };
-        format!("{files} done.{space}{now}")
+        let queue = match more {
+            0 => String::new(),
+            1 => "\n1 more job is waiting, and starts when this one finishes.".to_string(),
+            n => format!("\n{n} more jobs are waiting, and start when this one finishes."),
+        };
+        format!("{files} done.{space}{now}{queue}")
     }
 }
 
@@ -719,7 +731,7 @@ mod tests {
     #[test]
     fn the_progress_text_reads_naturally() {
         let mut live = Live::new(Mode::Compress);
-        assert_eq!(live.detail(false), "0 files done.");
+        assert_eq!(live.detail(false, 0), "0 files done.");
         live.add(&Event::File {
             path: PathBuf::from(r"D:\Games\notes.txt"),
             outcome: Outcome::Compressed {
@@ -732,9 +744,20 @@ mod tests {
             },
             on_disk: 1024,
         });
-        assert_eq!(live.detail(false), "1 file done. Saved 1.0 KB so far.\nLast: notes.txt");
         assert_eq!(
-            live.detail(true),
+            live.detail(false, 0),
+            "1 file done. Saved 1.0 KB so far.\nLast: notes.txt"
+        );
+        assert_eq!(
+            live.detail(false, 1),
+            "1 file done. Saved 1.0 KB so far.\nLast: notes.txt\n1 more job is waiting, and starts when this one finishes."
+        );
+        assert!(
+            live.detail(false, 3)
+                .ends_with("\n3 more jobs are waiting, and start when this one finishes.")
+        );
+        assert_eq!(
+            live.detail(true, 0),
             "1 file done. Saved 1.0 KB so far.\nStopping after the file in progress…"
         );
     }
@@ -845,6 +868,8 @@ mod tests {
         admin: Result<bool, String>,
         started: Mutex<Vec<Vec<String>>>,
         save_to: Option<PathBuf>,
+        /// Every progress text shown.
+        progress: Mutex<Vec<String>>,
     }
 
     impl Scripted {
@@ -856,6 +881,7 @@ mod tests {
                 admin: Ok(true),
                 started: Mutex::new(Vec::new()),
                 save_to: None,
+                progress: Mutex::new(Vec::new()),
             }
         }
         fn headlines(&self) -> Vec<String> {
@@ -865,7 +891,13 @@ mod tests {
 
     impl Screen for Scripted {
         fn progress(&self, _: &str, poll: &mut dyn FnMut() -> ProgressView, _: &mut dyn FnMut()) {
-            Quiet.progress("", poll, &mut || {});
+            let shown = &self.progress;
+            let mut watch = || {
+                let view = poll();
+                shown.lock().unwrap().push(view.detail.clone());
+                view
+            };
+            Quiet.progress("", &mut watch, &mut || {});
         }
         fn ask(&self, headline: &str, body: &str, _: Option<&str>, buttons: &[Button<'_>], _: Finish) -> Option<usize> {
             self.asked.lock().unwrap().push((
@@ -910,6 +942,7 @@ mod tests {
         Places {
             first_use_note: Some(root.join("Scrimp").join("first-use-seen")),
             admin_jobs: Some(root.join("Scrimp").join("admin-jobs")),
+            jobs: Some(root.join("Scrimp").join("jobs")),
         }
     }
 
@@ -1101,5 +1134,33 @@ mod tests {
         assert_eq!(report_name(r"D:\"), "Scrimp report - D.csv");
         assert_eq!(report_name("3 items"), "Scrimp report - 3 items.csv");
         assert_eq!(report_name(r"\\"), "Scrimp report.csv");
+    }
+
+    /// Choosing Scrimp Compress again while a job runs only queues the new
+    /// one, so the progress says so: otherwise it looks as if nothing
+    /// happened, and people click again.
+    #[test]
+    fn progress_says_when_more_jobs_are_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, _) = a_folder_to_compress(dir.path());
+        let places = places(dir.path());
+        std::fs::create_dir_all(places.first_use_note.as_ref().unwrap().parent().unwrap()).unwrap();
+        std::fs::write(places.first_use_note.as_ref().unwrap(), "").unwrap();
+        JobRequest {
+            action: Action::Change(Target::Automatic),
+            paths: vec![folder.clone()],
+        }
+        .write_to(places.jobs.as_ref().unwrap())
+        .unwrap();
+
+        let screen = Scripted::new(&[None]);
+        run_on(compress(&folder), &screen, &places, false);
+        let shown = screen.progress.lock().unwrap().clone();
+        assert!(
+            shown
+                .iter()
+                .all(|d| d.ends_with("\n1 more job is waiting, and starts when this one finishes.")),
+            "{shown:?}"
+        );
     }
 }

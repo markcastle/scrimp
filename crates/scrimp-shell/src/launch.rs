@@ -8,6 +8,7 @@ use windows::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
     GetModuleHandleExW,
 };
+use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows::core::PCWSTR;
 
 /// This DLL's own path, found from the address of one of its functions.
@@ -47,9 +48,17 @@ pub(crate) fn worker_beside(dll: &Path) -> Option<PathBuf> {
 
 /// Writes the job and starts the worker on it. The worker is left running
 /// on its own; Explorer doesn't wait for it.
+///
+/// Windows only lets a program bring its window to the front if the one in
+/// front lets it. Explorer is in front, because the person just clicked, so
+/// it passes that on: otherwise the worker's first window, such as the
+/// first-use note, can open behind Explorer and wait there unseen.
 pub(crate) fn submit(paths: Vec<PathBuf>, action: Action, jobs: &Path, worker: &Path) -> std::io::Result<PathBuf> {
     let job = JobRequest { action, paths }.write_to(jobs)?;
-    std::process::Command::new(worker).arg("--job").arg(&job).spawn()?;
+    let child = std::process::Command::new(worker).arg("--job").arg(&job).spawn()?;
+    // SAFETY: passes a process id; no pointers. Failing only means the
+    // window may open behind, so the result is ignored.
+    let _ = unsafe { AllowSetForegroundWindow(child.id()) };
     Ok(job)
 }
 
