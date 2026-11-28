@@ -99,6 +99,22 @@ if (-not $AsUser) {
         Set-ItemProperty -Path $approvedKey -Name $id -Value 'Scrimp'
     }
     Write-Host 'Approved Scrimp for this user (experiment).'
+    # Probes: a plain machine-wide entry that opens Notepad, and Scrimp's
+    # handler registered machine-wide too, to tell per-user from
+    # machine-wide registration. Removed at the end.
+    $machineVerb = 'HKLM:\SOFTWARE\Classes\*\shell\ScrimpProbeMachine'
+    New-Item -Force -Path "$machineVerb\command" | Out-Null
+    Set-ItemProperty -Path $machineVerb -Name '(default)' -Value 'Scrimp probe machine'
+    Set-ItemProperty -Path "$machineVerb\command" -Name '(default)' -Value 'notepad.exe "%1"'
+    $dll = (Get-ItemProperty 'HKCU:\Software\Classes\CLSID\{F67547C1-2D5F-491C-A3C3-DF559DC9612D}\InprocServer32').'(default)'
+    $machineClass = 'HKLM:\SOFTWARE\Classes\CLSID\{F67547C1-2D5F-491C-A3C3-DF559DC9612D}\InprocServer32'
+    New-Item -Force -Path $machineClass | Out-Null
+    Set-ItemProperty -Path $machineClass -Name '(default)' -Value $dll
+    Set-ItemProperty -Path $machineClass -Name 'ThreadingModel' -Value 'Apartment'
+    $machineHandler = 'HKLM:\SOFTWARE\Classes\*\shell\ScrimpMachineHandler'
+    New-Item -Force -Path $machineHandler | Out-Null
+    Set-ItemProperty -Path $machineHandler -Name 'ExplorerCommandHandler' -Value '{F67547C1-2D5F-491C-A3C3-DF559DC9612D}'
+    Write-Host 'Added machine-wide probes.'
 
     $results = Join-Path $Out 'results.txt'
     $done = Join-Path $Out 'done.txt'
@@ -119,6 +135,7 @@ if (-not $AsUser) {
     foreach ($other in @($Exfat, $Refs)) {
         if ($other) { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $other 'explorer-check.txt') }
     }
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $machineVerb, $machineHandler, 'HKLM:\SOFTWARE\Classes\CLSID\{F67547C1-2D5F-491C-A3C3-DF559DC9612D}'
     Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object {
         $in = @($_.Modules | Where-Object { $_.ModuleName -eq 'scrimp_shell.dll' })
         Write-Host "Explorer (pid $($_.Id)) has scrimp_shell.dll loaded: $($in.Count -gt 0)"
@@ -427,6 +444,15 @@ try {
             'MultiSelectModel Player' = @{ MultiSelectModel = 'Player' }
             'all of them' = @{ CommandStateSync = ''; MUIVerb = 'Scrimp Compress'; '(default)' = 'Scrimp Compress'; MultiSelectModel = 'Player' }
         }
+        $userProbe = 'HKCU:\Software\Classes\*\shell\ScrimpProbeUser'
+        New-Item -Force -Path "$userProbe\command" | Out-Null
+        Set-ItemProperty -Path $userProbe -Name '(default)' -Value 'Scrimp probe user'
+        Set-ItemProperty -Path "$userProbe\command" -Name '(default)' -Value 'notepad.exe "%1"'
+        [Scrimp.Notify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 500
+        $probe = Menu $file
+        Log "plain per-user entry shows: $($probe -contains 'Scrimp probe user'); plain machine-wide entry shows: $($probe -contains 'Scrimp probe machine'); entries named Scrimp: $(($probe | Where-Object { $_ -like 'Scrimp*' }) -join ', ')"
+        Remove-Item -Recurse -Force $userProbe
         foreach ($name in $variants.Keys) {
             $values = $variants[$name]
             foreach ($value in $values.Keys) { Set-ItemProperty -Path $verb -Name $value -Value $values[$value] }
