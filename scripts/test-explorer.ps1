@@ -1,4 +1,4 @@
-<#
+﻿<#
 Tries Scrimp the way a person does: through Explorer's right-click menu and
 Scrimp's own windows, on GitHub's Windows runner, and saves a screenshot of
 every step. It replaces the checks people used to do by hand.
@@ -99,6 +99,10 @@ if (-not $AsUser) {
     if (Test-Path (Join-Path $Out 'log.txt')) { Get-Content (Join-Path $Out 'log.txt') }
     foreach ($other in @($Exfat, $Refs)) {
         if ($other) { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $other 'explorer-check.txt') }
+    }
+    Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object {
+        $in = @($_.Modules | Where-Object { $_.ModuleName -eq 'scrimp_shell.dll' })
+        Write-Host "Explorer (pid $($_.Id)) has scrimp_shell.dll loaded: $($in.Count -gt 0)"
     }
     if (-not (Test-Path $done)) { throw 'The checks never finished. See the screenshots for where they stopped.' }
     $lines = Get-Content $results
@@ -363,6 +367,8 @@ try {
     Step 'menu' {
         & $scrimp compress (Join-Path $root 'Single\squeezed.txt') | Out-Null
         $plain = Menu (Join-Path $root 'Single\plain.txt')
+        $loaded = @([Diagnostics.Process]::GetCurrentProcess().Modules | Where-Object { $_.ModuleName -eq 'scrimp_shell.dll' })
+        Log "After building a menu, scrimp_shell.dll is loaded in this process: $($loaded.Count -gt 0) $(($loaded | ForEach-Object { $_.FileName }) -join ', ')"
         Check 'menu-uncompressed-file' (($plain -contains 'Scrimp Compress') -and ($plain -notcontains 'Scrimp Decompress')) ($plain -join ', ')
         $squeezed = Menu (Join-Path $root 'Single\squeezed.txt')
         Check 'menu-compressed-file' (($squeezed -contains 'Scrimp Decompress') -and ($squeezed -notcontains 'Scrimp Compress')) ($squeezed -join ', ')
