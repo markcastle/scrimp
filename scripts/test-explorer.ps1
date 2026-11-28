@@ -97,6 +97,8 @@ if (-not $AsUser) {
     while (-not (Test-Path $done) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
 
     if (Test-Path (Join-Path $Out 'log.txt')) { Get-Content (Join-Path $Out 'log.txt') }
+    $trace = Join-Path $Out 'shell-trace.txt'
+    if (Test-Path $trace) { Write-Host '== What the menu DLL was asked, and answered'; Get-Content $trace | Select-Object -First 200 }
     foreach ($other in @($Exfat, $Refs)) {
         if ($other) { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $other 'explorer-check.txt') }
     }
@@ -354,6 +356,8 @@ function Step([string] $name, [scriptblock] $body) {
 try {
     Log "Running as $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
     Log "Integrity: $((& whoami /groups | Select-String 'Mandatory Label') -join '; ')"
+    # Every call Explorer's menu makes into Scrimp's DLL, with Scrimp's answers.
+    $env:SCRIMP_SHELL_LOG = Join-Path $Out 'shell-trace.txt'
     try {
         $object = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'F67547C1-2D5F-491C-A3C3-DF559DC9612D'))
         Log "As an ordinary user, the menu's COM object can be made: $($null -ne $object)"

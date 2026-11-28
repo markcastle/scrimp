@@ -32,6 +32,8 @@ mod exports;
 mod launch;
 #[cfg(all(windows, test))]
 mod tests;
+#[cfg(windows)]
+mod trace;
 
 #[cfg(windows)]
 pub use exports::{DllCanUnloadNow, DllGetClassObject};

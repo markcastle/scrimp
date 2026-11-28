@@ -32,7 +32,13 @@ impl IClassFactory_Impl for Factory_Impl {
             }
             let command: IExplorerCommand = Command::new(self.kind).into();
             // SAFETY: `iid` and `object` come from the caller as COM requires.
-            unsafe { command.query(iid, object) }.ok()
+            let result = unsafe { command.query(iid, object) };
+            crate::trace::trace(|| {
+                // SAFETY: COM passes a valid interface id.
+                let wanted = if iid.is_null() { None } else { Some(unsafe { *iid }) };
+                format!("CreateInstance {:?} for {wanted:?}: {result:?}", self.kind)
+            });
+            result.ok()
         })
     }
 
@@ -61,6 +67,7 @@ pub unsafe extern "system" fn DllGetClassObject(
         let Some(kind) = Kind::from_id(unsafe { *clsid }.to_u128()) else {
             return CLASS_E_CLASSNOTAVAILABLE;
         };
+        crate::trace::trace(|| format!("DllGetClassObject {kind:?}"));
         let factory: IClassFactory = Factory {
             kind,
             _alive: Alive::new(),
