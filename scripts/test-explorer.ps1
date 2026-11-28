@@ -70,6 +70,22 @@ if (-not $AsUser) {
     & icacls (Join-Path $root 'Admin\locked.txt') /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' /Q | Out-Null
     & icacls $Out /grant '*S-1-1-0:(OI)(CI)F' /Q | Out-Null
 
+    Write-Host '== What this machine is like'
+    $uac = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA
+    Write-Host "UAC (EnableLUA): $uac"
+    foreach ($key in 'HKCU:\Software\Classes\CLSID\{F67547C1-2D5F-491C-A3C3-DF559DC9612D}\InprocServer32',
+                     'HKCU:\Software\Classes\*\shell\ScrimpCompress') {
+        Write-Host "$key -> $((Get-ItemProperty $key -ErrorAction SilentlyContinue | Out-String).Trim())"
+    }
+    try {
+        $object = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'F67547C1-2D5F-491C-A3C3-DF559DC9612D'))
+        Write-Host "As administrator, the menu's COM object can be made: $($null -ne $object)"
+    } catch { Write-Host "As administrator, the menu's COM object can't be made: $($_.Exception.Message)" }
+    Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Explorer running: pid $($_.Id), session $($_.SessionId)" }
+    $adminVerbs = @((New-Object -ComObject Shell.Application).NameSpace((Join-Path $root 'Single')).ParseName('plain.txt').Verbs() |
+        ForEach-Object { $_.Name -replace '&', '' })
+    Write-Host "As administrator, the shell's entries for plain.txt: $($adminVerbs -join ', ')"
+
     $results = Join-Path $Out 'results.txt'
     $done = Join-Path $Out 'done.txt'
     Remove-Item -Force -ErrorAction SilentlyContinue $results, $done
@@ -90,6 +106,16 @@ if (-not $AsUser) {
     if (-not (Test-Path $done)) { throw 'The checks never finished. See the screenshots for where they stopped.' }
     $lines = Get-Content $results
     $lines | ForEach-Object { Write-Host $_ }
+    # The screenshots, as text in the log, for reviewers who can read the
+    # log but not download the run's files.
+    Write-Host '::group::Screenshots, base64'
+    Get-ChildItem $Out -Filter *.png | Sort-Object Name | ForEach-Object {
+        $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+        for ($i = 0; $i -lt $text.Length; $i += 8000) {
+            Write-Host "SHOT $($_.Name) $($text.Substring($i, [Math]::Min(8000, $text.Length - $i)))"
+        }
+    }
+    Write-Host '::endgroup::'
     $failed = @($lines | Where-Object { $_ -like 'FAIL*' })
     $passed = @($lines | Where-Object { $_ -like 'PASS*' })
     Write-Host "$($passed.Count) passed, $($failed.Count) failed. Screenshots: $Out"
@@ -206,6 +232,11 @@ function Step([string] $name, [scriptblock] $body) {
 
 try {
     Log "Running as $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
+    Log "Integrity: $((& whoami /groups | Select-String 'Mandatory Label') -join '; ')"
+    try {
+        $object = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'F67547C1-2D5F-491C-A3C3-DF559DC9612D'))
+        Log "As an ordinary user, the menu's COM object can be made: $($null -ne $object)"
+    } catch { Log "As an ordinary user, the menu's COM object can't be made: $($_.Exception.Message)" }
 
     Step 'not-administrator' {
         $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
