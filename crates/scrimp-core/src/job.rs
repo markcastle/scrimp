@@ -150,6 +150,16 @@ pub fn worker_lock_name(folder: &Path) -> String {
     format!("Local\\Scrimp.Worker.{hash:016x}")
 }
 
+/// How many jobs are waiting in `folder`, not counting one being run.
+pub fn waiting(folder: &Path) -> usize {
+    std::fs::read_dir(folder).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .count()
+    })
+}
+
 /// Whether any job is waiting in `folder`.
 pub fn has_waiting(folder: &Path) -> bool {
     std::fs::read_dir(folder).is_ok_and(|entries| {
@@ -393,9 +403,13 @@ mod tests {
         assert!(!has_waiting(dir.path()));
         std::fs::write(dir.path().join("notes.txt"), "").unwrap();
         assert!(!has_waiting(dir.path()));
+        assert_eq!(waiting(dir.path()), 0, "only job files count");
         job(Target::Automatic, &[r"D:\Games"]).write_to(dir.path()).unwrap();
+        job(Target::Automatic, &[r"D:\Archive"]).write_to(dir.path()).unwrap();
         assert!(has_waiting(dir.path()));
+        assert_eq!(waiting(dir.path()), 2);
         assert!(!has_waiting(&dir.path().join("missing")));
+        assert_eq!(waiting(&dir.path().join("missing")), 0);
     }
 
     #[test]

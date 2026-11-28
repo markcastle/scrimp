@@ -26,7 +26,7 @@ pub use engine::{
     Storage, VolumeFacts, Workers, analyse, run,
 };
 pub use job::{
-    Action, JOB_SCHEMA_VERSION, JobError, JobRequest, admin_jobs_folder, has_waiting, jobs_folder, take_next,
+    Action, JOB_SCHEMA_VERSION, JobError, JobRequest, admin_jobs_folder, has_waiting, jobs_folder, take_next, waiting,
     worker_lock_name,
 };
 pub use outcome::{FailReason, Outcome, Sizes, SkipReason};

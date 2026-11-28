@@ -13,13 +13,21 @@ use windows::Win32::UI::Controls::{
     TDF_SHOW_MARQUEE_PROGRESS_BAR, TDM_CLICK_BUTTON, TDM_SET_BUTTON_ELEVATION_REQUIRED_STATE, TDM_SET_ELEMENT_TEXT,
     TDM_SET_PROGRESS_BAR_MARQUEE, TDN_BUTTON_CLICKED, TDN_CREATED, TDN_TIMER, TaskDialogIndirect,
 };
-use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, SetForegroundWindow};
 use windows::core::{HRESULT, PCWSTR};
 
 const IDCANCEL: usize = 2;
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Asks for `hwnd` to come to the front. Windows allows it when the program
+/// that started Scrimp let it (the menu does); otherwise the window flashes
+/// in the taskbar, which still shows the person where it is.
+fn to_front(hwnd: HWND) {
+    // SAFETY: `hwnd` is the live dialog the callback is for.
+    let _ = unsafe { SetForegroundWindow(hwnd) };
 }
 
 /// What the progress dialog shows at a moment.
@@ -49,7 +57,10 @@ impl Progress<'_> {
             unsafe { SendMessageW(hwnd, message, Some(WPARAM(wparam)), Some(LPARAM(lparam))) };
         };
         match msg {
-            TDN_CREATED => send(TDM_SET_PROGRESS_BAR_MARQUEE.0 as u32, 1, 30),
+            TDN_CREATED => {
+                to_front(hwnd);
+                send(TDM_SET_PROGRESS_BAR_MARQUEE.0 as u32, 1, 30);
+            }
             TDN_TIMER => {
                 let view = (self.poll)();
                 if view.finished {
@@ -169,6 +180,7 @@ unsafe extern "system" fn ask_callback(
 ) -> HRESULT {
     std::panic::catch_unwind(|| {
         if msg == TDN_CREATED {
+            to_front(hwnd);
             // SAFETY: `data` is the slice of button IDs `ask` passed in and
             // keeps alive until TaskDialogIndirect returns.
             let shielded = unsafe { &*(data as *const Vec<i32>) };

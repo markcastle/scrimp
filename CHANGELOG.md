@@ -6,7 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **Scrimp's windows come to the front.** After choosing Scrimp Compress, the first window, such as the note shown the first time, could open behind Explorer and wait there unseen, so it looked as if nothing was happening.
+- **Choosing Scrimp Compress again while it works says so.** Scrimp runs one job at a time and queues the rest. The progress window now says how many more are waiting, so a second click no longer seems to do nothing.
 
 ## [0.4.0] - 2026-11-27
 
