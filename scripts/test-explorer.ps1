@@ -412,6 +412,36 @@ try {
         }
     }
 
+    Step 'registration-experiments' {
+        # Which registry values make the shell take up Scrimp's entry on this
+        # Windows. Each variant changes the file verb, tells the shell, builds
+        # the menu again and records whether Scrimp Compress appears.
+        Add-Type -Namespace Scrimp -Name Notify -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
+        $verb = 'HKCU:\Software\Classes\*\shell\ScrimpCompress'
+        $file = Join-Path $root 'Single\plain.txt'
+        $variants = [ordered]@{
+            'as installed' = @{}
+            'CommandStateSync' = @{ CommandStateSync = '' }
+            'MUIVerb' = @{ MUIVerb = 'Scrimp Compress' }
+            'default value' = @{ '(default)' = 'Scrimp Compress' }
+            'MultiSelectModel Player' = @{ MultiSelectModel = 'Player' }
+            'all of them' = @{ CommandStateSync = ''; MUIVerb = 'Scrimp Compress'; '(default)' = 'Scrimp Compress'; MultiSelectModel = 'Player' }
+        }
+        foreach ($name in $variants.Keys) {
+            $values = $variants[$name]
+            foreach ($value in $values.Keys) { Set-ItemProperty -Path $verb -Name $value -Value $values[$value] }
+            [Scrimp.Notify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 500
+            $shown = (Menu $file) -contains 'Scrimp Compress'
+            Log "registration with $name : Scrimp Compress shows: $shown"
+            foreach ($value in $values.Keys) {
+                if ($value -eq '(default)') { Set-ItemProperty -Path $verb -Name '(default)' -Value '' }
+                else { Remove-ItemProperty -Path $verb -Name $value -ErrorAction SilentlyContinue }
+            }
+        }
+        [Scrimp.Notify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+    }
+
     Step 'menu-in-explorer' {
         # The real menu, opened with a right-click in Explorer, for the eye.
         Start-Process explorer.exe (Join-Path $root 'Single')
