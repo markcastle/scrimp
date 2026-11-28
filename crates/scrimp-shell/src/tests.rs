@@ -233,3 +233,45 @@ fn savings_only_shows_with_shift_held() {
     let share = items(&[Path::new(r"\\localhost\C$")]);
     assert_eq!(state(&command(SAVINGS_COMMAND), &share, true), HIDDEN);
 }
+
+/// The test drive in `variable`, made by scripts/test-volumes.ps1. Never
+/// skipped on CI, where the drives always exist.
+fn test_drive(variable: &str) -> Option<tempfile::TempDir> {
+    match std::env::var_os(variable) {
+        Some(root) => Some(tempfile::tempdir_in(root).unwrap()),
+        None => {
+            assert!(std::env::var_os("CI").is_none(), "{variable} must be set on CI");
+            None
+        }
+    }
+}
+
+/// The menu on CI's mounted VHDX drives, as on a person's mounted disk:
+/// it shows on NTFS, with or without Windows' compression driver attached
+/// (NTFS compression still works there), and on nothing else.
+#[test]
+fn mounted_virtual_disks_show_the_menu_when_they_can_compress() {
+    com();
+    for (variable, can_compress) in [
+        ("SCRIMP_TEST_NTFS4K", true),
+        ("SCRIMP_TEST_NTFS64K", true),
+        ("SCRIMP_TEST_NO_WOF", true),
+        ("SCRIMP_TEST_EXFAT", false),
+        ("SCRIMP_TEST_REFS", false),
+    ] {
+        let Some(dir) = test_drive(variable) else {
+            continue;
+        };
+        let file = text_file(dir.path(), "notes.txt");
+        let want = if can_compress { SHOWN } else { HIDDEN };
+        let compress = command(COMPRESS_COMMAND);
+        assert_eq!(state(&compress, &items(&[&file]), true), want, "a file on {variable}");
+        assert_eq!(
+            state(&compress, &items(&[dir.path()]), true),
+            want,
+            "a folder on {variable}"
+        );
+        let root = std::path::PathBuf::from(std::env::var_os(variable).unwrap());
+        assert_eq!(state(&compress, &items(&[&root]), true), want, "the drive {variable}");
+    }
+}
