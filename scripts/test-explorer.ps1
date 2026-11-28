@@ -82,6 +82,23 @@ if (-not $AsUser) {
         Write-Host "As administrator, the menu's COM object can be made: $($null -ne $object)"
     } catch { Write-Host "As administrator, the menu's COM object can't be made: $($_.Exception.Message)" }
     Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Explorer running: pid $($_.Id), session $($_.SessionId)" }
+    foreach ($hive in 'HKLM', 'HKCU') {
+        $policy = Get-ItemProperty "$($hive):\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" -ErrorAction SilentlyContinue
+        Write-Host "$hive EnforceShellExtensionSecurity: $($policy.EnforceShellExtensionSecurity)"
+        $approved = Get-ItemProperty "$($hive):\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" -ErrorAction SilentlyContinue
+        $count = if ($approved) { @($approved.PSObject.Properties | Where-Object { $_.Name -like '{*' }).Count } else { 0 }
+        Write-Host "$hive approved shell extensions: $count; Scrimp's among them: $($null -ne $approved.'{F67547C1-2D5F-491C-A3C3-DF559DC9612D}')"
+        $blocked = Get-ItemProperty "$($hive):\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked" -ErrorAction SilentlyContinue
+        Write-Host "$hive blocked shell extensions: $(if ($blocked) { ($blocked.PSObject.Properties | Where-Object { $_.Name -like '{*' } | ForEach-Object { $_.Name }) -join ', ' })"
+    }
+    # An experiment: approve Scrimp's menu for this user, to see whether
+    # that's what the runner wants.
+    $approvedKey = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved'
+    New-Item -Force -Path $approvedKey -ErrorAction SilentlyContinue | Out-Null
+    foreach ($id in '{F67547C1-2D5F-491C-A3C3-DF559DC9612D}', '{89815C1A-8E9B-4ABE-888C-BAF07D0DB257}', '{EC07CD5C-85C0-4589-8432-D26F85911CBF}') {
+        Set-ItemProperty -Path $approvedKey -Name $id -Value 'Scrimp'
+    }
+    Write-Host 'Approved Scrimp for this user (experiment).'
 
     $results = Join-Path $Out 'results.txt'
     $done = Join-Path $Out 'done.txt'
