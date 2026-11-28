@@ -82,9 +82,6 @@ if (-not $AsUser) {
         Write-Host "As administrator, the menu's COM object can be made: $($null -ne $object)"
     } catch { Write-Host "As administrator, the menu's COM object can't be made: $($_.Exception.Message)" }
     Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Explorer running: pid $($_.Id), session $($_.SessionId)" }
-    $adminVerbs = @((New-Object -ComObject Shell.Application).NameSpace((Join-Path $root 'Single')).ParseName('plain.txt').Verbs() |
-        ForEach-Object { $_.Name -replace '&', '' })
-    Write-Host "As administrator, the shell's entries for plain.txt: $($adminVerbs -join ', ')"
 
     $results = Join-Path $Out 'results.txt'
     $done = Join-Path $Out 'done.txt'
@@ -137,6 +134,127 @@ public static class Desk {
         mouse_event(0x0008, 0, 0, 0, UIntPtr.Zero);
         mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero);
     }
+}
+'@
+
+
+Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+// The right-click menu, built through the shell's IContextMenu exactly as
+// Explorer builds it, so entries from IExplorerCommand handlers such as
+// Scrimp's are included. (Shell.Application's FolderItem.Verbs leaves
+// them out.)
+public class ShellMenu {
+    [ComImport, Guid("000214E6-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellFolder {
+        void ParseDisplayName(IntPtr hwnd, IntPtr pbc, [MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr eaten, out IntPtr pidl, IntPtr attributes);
+        void EnumObjects(IntPtr hwnd, int flags, out IntPtr list);
+        void BindToObject(IntPtr pidl, IntPtr pbc, ref Guid riid, out IntPtr ppv);
+        void BindToStorage(IntPtr pidl, IntPtr pbc, ref Guid riid, out IntPtr ppv);
+        [PreserveSig] int CompareIDs(IntPtr lparam, IntPtr a, IntPtr b);
+        void CreateViewObject(IntPtr hwnd, ref Guid riid, out IntPtr ppv);
+        void GetAttributesOf(uint count, [MarshalAs(UnmanagedType.LPArray)] IntPtr[] pidls, ref uint flags);
+        void GetUIObjectOf(IntPtr hwnd, uint count, [MarshalAs(UnmanagedType.LPArray)] IntPtr[] pidls, ref Guid riid, IntPtr reserved, out IntPtr ppv);
+    }
+
+    [ComImport, Guid("000214E4-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IContextMenu {
+        [PreserveSig] int QueryContextMenu(IntPtr hmenu, uint index, uint first, uint last, uint flags);
+        [PreserveSig] int InvokeCommand(ref Invoke info);
+        [PreserveSig] int GetCommandString(UIntPtr id, uint type, IntPtr reserved, StringBuilder name, uint length);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Invoke {
+        public int cbSize; public int fMask; public IntPtr hwnd; public IntPtr lpVerb;
+        public IntPtr lpParameters; public IntPtr lpDirectory; public int nShow; public int dwHotKey; public IntPtr hIcon;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string name, IntPtr bc, out IntPtr pidl, uint want, out uint got);
+    [DllImport("shell32.dll")] static extern int SHBindToParent(IntPtr pidl, ref Guid riid, out IntPtr folder, out IntPtr last);
+    [DllImport("user32.dll")] static extern IntPtr CreatePopupMenu();
+    [DllImport("user32.dll")] static extern bool DestroyMenu(IntPtr menu);
+    [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32.dll")] static extern uint GetMenuItemID(IntPtr menu, int position);
+    [DllImport("user32.dll")] static extern IntPtr GetSubMenu(IntPtr menu, int position);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int max, uint flags);
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
+
+    const uint First = 1, Last = 0x7FFF;
+    IContextMenu menu;
+    IntPtr hmenu;
+    public List<string> Names = new List<string>();
+    Dictionary<string, uint> ids = new Dictionary<string, uint>();
+
+    // Builds the menu for these paths, all in one folder. With `shift`, as
+    // if Shift were held: Scrimp reads the key's state as Explorer's thread
+    // sees it, so this thread's keyboard state says Shift is down.
+    public ShellMenu(string[] paths, bool shift) {
+        byte[] keys = new byte[256];
+        GetKeyboardState(keys);
+        byte before = keys[0x10];
+        if (shift) { keys[0x10] = 0x80; SetKeyboardState(keys); }
+        try {
+            Guid folderId = typeof(IShellFolder).GUID, menuId = typeof(IContextMenu).GUID;
+            IntPtr[] children = new IntPtr[paths.Length];
+            IShellFolder folder = null;
+            for (int i = 0; i < paths.Length; i++) {
+                IntPtr pidl; uint got;
+                int hr = SHParseDisplayName(paths[i], IntPtr.Zero, out pidl, 0, out got);
+                if (hr != 0) throw new Exception("Couldn't find " + paths[i] + ": 0x" + hr.ToString("X8"));
+                IntPtr parent, last;
+                hr = SHBindToParent(pidl, ref folderId, out parent, out last);
+                if (hr != 0) throw new Exception("Couldn't open the folder of " + paths[i] + ": 0x" + hr.ToString("X8"));
+                if (folder == null) folder = (IShellFolder)Marshal.GetTypedObjectForIUnknown(parent, typeof(IShellFolder));
+                children[i] = last;
+            }
+            IntPtr menuPtr;
+            folder.GetUIObjectOf(IntPtr.Zero, (uint)paths.Length, children, ref menuId, IntPtr.Zero, out menuPtr);
+            menu = (IContextMenu)Marshal.GetTypedObjectForIUnknown(menuPtr, typeof(IContextMenu));
+            hmenu = CreatePopupMenu();
+            // CMF_NORMAL, or with Shift CMF_EXTENDEDVERBS, as Explorer asks.
+            int result = menu.QueryContextMenu(hmenu, 0, First, Last, shift ? 0x100u : 0u);
+            if (result < 0) throw new Exception("The shell couldn't build the menu: 0x" + result.ToString("X8"));
+            Read(hmenu, "");
+        } finally {
+            if (shift) { keys[0x10] = before; SetKeyboardState(keys); }
+        }
+    }
+
+    void Read(IntPtr m, string prefix) {
+        int count = GetMenuItemCount(m);
+        for (int i = 0; i < count; i++) {
+            StringBuilder text = new StringBuilder(256);
+            GetMenuString(m, (uint)i, text, 256, 0x400);
+            string name = prefix + text.ToString().Replace("&", "");
+            IntPtr sub = GetSubMenu(m, i);
+            if (name.Length > prefix.Length) {
+                Names.Add(name);
+                uint id = GetMenuItemID(m, i);
+                if (sub == IntPtr.Zero && id != 0xFFFFFFFF && !ids.ContainsKey(name)) ids[name] = id;
+            }
+            if (sub != IntPtr.Zero) Read(sub, name + " > ");
+        }
+    }
+
+    // Chooses an entry, as clicking it does.
+    public void Choose(string name) {
+        uint id;
+        if (!ids.TryGetValue(name, out id)) throw new Exception("No '" + name + "' in: " + string.Join(", ", Names));
+        Invoke info = new Invoke();
+        info.cbSize = Marshal.SizeOf(typeof(Invoke));
+        info.lpVerb = (IntPtr)(id - First);
+        info.nShow = 1;
+        int hr = menu.InvokeCommand(ref info);
+        if (hr != 0) throw new Exception("Choosing '" + name + "' failed: 0x" + hr.ToString("X8"));
+    }
+
+    public void Close() { DestroyMenu(hmenu); }
 }
 '@
 
@@ -210,18 +328,17 @@ function Buttons($window) {
 
 function Is-Front($window) { [IntPtr] $window.Current.NativeWindowHandle -eq [Desk]::GetForegroundWindow() }
 
-$shell = New-Object -ComObject Shell.Application
-function Item([string] $path) {
-    if ($path.Length -le 3) { return $shell.NameSpace($path).Self }
-    $shell.NameSpace((Split-Path $path)).ParseName((Split-Path $path -Leaf))
+# The entries Explorer's menu offers for these paths, built exactly as a
+# right-click builds them. Submenu entries read "Parent > Entry".
+function Menu([string[]] $paths, [switch] $Shift) {
+    $m = [ShellMenu]::new($paths, [bool] $Shift)
+    $names = @($m.Names)
+    $m.Close()
+    $names
 }
-# The entries Explorer's menu offers for a path, built by the shell exactly
-# as for a right-click.
-function Menu([string] $path) { @((Item $path).Verbs() | ForEach-Object { $_.Name -replace '&', '' } | Where-Object { $_ }) }
-function Choose([string] $path, [string] $entry) {
-    $verb = (Item $path).Verbs() | Where-Object { ($_.Name -replace '&', '') -eq $entry } | Select-Object -First 1
-    if (-not $verb) { throw "No '$entry' on $path" }
-    $verb.DoIt()
+function Choose([string] $path, [string] $entry, [switch] $Shift) {
+    $m = [ShellMenu]::new(@($path), [bool] $Shift)
+    try { $m.Choose($entry) } finally { $m.Close() }
     Log "chose $entry on $path"
 }
 
@@ -254,6 +371,13 @@ try {
         $driveMenu = Menu $drive
         Check 'menu-drive' (($driveMenu -contains 'Scrimp Compress') -and ($driveMenu -contains 'Scrimp Decompress')) ($driveMenu -join ', ')
         Check 'menu-no-savings-without-shift' ($folder -notcontains 'Scrimp Savings…') ($folder -join ', ')
+        $shifted = Menu (Join-Path $root 'Docs') -Shift
+        Check 'menu-shift-savings' ($shifted -contains 'Scrimp Savings…') ($shifted -join ', ')
+        $choices = @($shifted | Where-Object { $_ -like 'Scrimp Compress > *' })
+        Check 'menu-shift-choices' (($choices -join ', ') -eq 'Scrimp Compress > Automatic, Scrimp Compress > Faster to Open, Scrimp Compress > Smallest, Scrimp Compress > For Files That Change') ($shifted -join ', ')
+        $many = @(Get-ChildItem (Join-Path $root 'Many') | Select-Object -First 20 | ForEach-Object { $_.FullName })
+        $twenty = Menu $many
+        Check 'menu-twenty-files' (($twenty -contains 'Scrimp Compress') -and ($twenty -contains 'Scrimp Decompress')) ($twenty -join ', ')
         foreach ($other in @($Exfat, $Refs)) {
             if (-not $other) { continue }
             $m = Menu (Join-Path $other 'explorer-check.txt')
@@ -265,7 +389,8 @@ try {
         # The real menu, opened with a right-click in Explorer, for the eye.
         Start-Process explorer.exe (Join-Path $root 'Single')
         Start-Sleep -Seconds 4
-        $name = [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'plain.txt')
+        # Explorer hides known extensions, so the file shows as "plain".
+        $name = [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'plain')
         $item = $UIA::RootElement.FindFirst($Tree::Descendants, $name)
         if ($item) {
             $r = $item.Current.BoundingRectangle
@@ -284,7 +409,7 @@ try {
             Check 'menu-in-explorer' ($null -ne $menuItem) 'Scrimp Compress not in the menu Explorer opened'
             [Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}')
         } else {
-            Fail 'menu-in-explorer' "Explorer didn't show plain.txt"
+            Fail 'menu-in-explorer' "Explorer didn't show plain"
             Shot 'explorer'
         }
     }
@@ -359,11 +484,7 @@ try {
     }
 
     Step 'savings' {
-        $job = @{ schemaVersion = 1; operation = 'savings'; paths = @((Join-Path $root 'Docs')) } | ConvertTo-Json -Compress
-        $jobs = Join-Path $env:LOCALAPPDATA 'Scrimp\jobs'
-        New-Item -ItemType Directory -Force -Path $jobs | Out-Null
-        [IO.File]::WriteAllText((Join-Path $jobs 'explorer-savings.json'), $job)
-        Start-Process $scrimpw
+        Choose (Join-Path $root 'Docs') 'Scrimp Savings…' -Shift
         $savings = Wait-Scrimp 'Compression saves'
         Check 'savings' ($null -ne $savings) 'Scrimp Savings never showed its result'
         if ($savings) { Shot 'savings'; Press $savings 'Close'; [void] (Wait-Gone $savings) }
