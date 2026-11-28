@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.4.1] - 2026-11-28
+
 ### Fixed
 
 - **Scrimp's windows come to the front.** After choosing Scrimp Compress, the first window, such as the note shown the first time, could open behind Explorer and wait there unseen, so it looked as if nothing was happening.
@@ -50,7 +54,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **For scripts:** `--json` output, `--dry-run`, `--workers`, and documented exit codes. See [docs/command-line.md](docs/command-line.md).
 - **Settings** in `%LOCALAPPDATA%\Scrimp\settings.json`: the default method, the smallest file worth compressing, what to do with files that change often, and per-extension choices.
 
-[Unreleased]: https://github.com/markcastle/scrimp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/markcastle/scrimp/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/markcastle/scrimp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/markcastle/scrimp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/markcastle/scrimp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/markcastle/scrimp/compare/v0.1.0...v0.2.0
