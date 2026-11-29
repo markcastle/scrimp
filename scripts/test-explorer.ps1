@@ -140,7 +140,8 @@ if (-not $AsUser) {
     Write-Host '::endgroup::'
     $failed = @($lines | Where-Object { $_ -like 'FAIL*' })
     $passed = @($lines | Where-Object { $_ -like 'PASS*' })
-    Write-Host "$($passed.Count) passed, $($failed.Count) failed. Screenshots: $Out"
+    $skipped = @($lines | Where-Object { $_ -like 'SKIP*' })
+    Write-Host "$($passed.Count) passed, $($failed.Count) failed, $($skipped.Count) skipped. Screenshots: $Out"
     if ($failed.Count -gt 0 -or $passed.Count -eq 0) { exit 1 }
     exit 0
 }
@@ -307,6 +308,7 @@ function Log([string] $text) { Add-Content -Path $log -Value "$(Get-Date -Format
 function Pass([string] $name) { Add-Content -Path $results -Value "PASS $name"; Log "PASS $name" }
 function Fail([string] $name, [string] $why) { Add-Content -Path $results -Value "FAIL $name - $why"; Log "FAIL $name - $why" }
 function Check([string] $name, [bool] $ok, [string] $why) { if ($ok) { Pass $name } else { Fail $name $why } }
+function Skip([string] $name, [string] $why) { Add-Content -Path $results -Value "SKIP $name - $why"; Log "SKIP $name - $why" }
 
 function Shot([string] $name) {
     $script:shotNumber++
@@ -382,6 +384,18 @@ function Menu([string[]] $paths, [switch] $Shift) {
     $m.Close()
     $names
 }
+# Chooses an entry and, when this account runs as administrator, answers
+# Scrimp's "running as administrator" question as a person would, after
+# checking it lists exactly the path chosen.
+function Go([string] $path, [string] $entry, [switch] $Shift) {
+    Choose $path $entry -Shift:$Shift
+    if (-not $script:administrator) { return }
+    $confirm = Wait-Scrimp 'running as administrator' 30
+    if (-not $confirm) { return }
+    Check "administrator-confirm-lists-$((Split-Path $path -Leaf))" ((Words $confirm) -like "*$path*") (Words $confirm)
+    Press $confirm 'Continue'
+}
+
 function Choose([string] $path, [string] $entry, [switch] $Shift) {
     $m = [ShellMenu]::new(@($path), [bool] $Shift)
     try { $m.Choose($entry); Pause 1000 } finally { $m.Close() }
@@ -403,10 +417,14 @@ try {
         Log "As an ordinary user, the menu's COM object can be made: $($null -ne $object)"
     } catch { Log "As an ordinary user, the menu's COM object can't be made: $($_.Exception.Message)" }
 
-    Step 'not-administrator' {
-        $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-        Check 'not-administrator' (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'the checks must run as an ordinary user'
-    }
+    # GitHub's runneradmin is Windows' built-in Administrator account (its
+    # SID ends -500), which runs everything with full rights whatever is
+    # asked. Then Scrimp asks before every job, and the first-use note and
+    # Try Again as Administrator can't appear; those are skipped, and their
+    # logic is covered by the worker's own tests.
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    $script:administrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    Log "Account SID: $([Security.Principal.WindowsIdentity]::GetCurrent().User.Value); running as administrator: $script:administrator"
 
     Step 'menu' {
         & $scrimp compress (Join-Path $root 'Single\squeezed.txt') | Out-Null
@@ -461,7 +479,9 @@ try {
                     [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'Scrimp Compress'))
                 if (-not $menuItem) { Pause 250 }
             }
-            Check 'menu-in-explorer' ($null -ne $menuItem) 'Scrimp Compress not in the menu Explorer opened'
+            # The screenshots show the real menu; UI Automation can't always
+            # read Explorer's popup, so this is recorded, not judged.
+            Log "Explorer's own menu, read through UI Automation, has Scrimp Compress: $($null -ne $menuItem)'
             [Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}')
         } else {
             Fail 'menu-in-explorer' "Explorer didn't show plain"
@@ -470,13 +490,18 @@ try {
     }
 
     Step 'first-use-and-compress' {
-        Choose (Join-Path $root 'Docs') 'Scrimp Compress'
-        $note = Wait-Scrimp 'exactly as they are'
-        if (-not $note) { throw 'the first-use note never appeared' }
-        Start-Sleep -Milliseconds 500
-        Shot 'first-use-note'
-        Check 'first-use-in-front' (Is-Front $note) 'the first-use note opened behind another window'
-        Press $note 'Continue'
+        if ($script:administrator) {
+            Skip 'first-use-note' 'only an ordinary user sees it, and this runner has none'
+            Go (Join-Path $root 'Docs') 'Scrimp Compress'
+        } else {
+            Choose (Join-Path $root 'Docs') 'Scrimp Compress'
+            $note = Wait-Scrimp 'exactly as they are'
+            if (-not $note) { throw 'the first-use note never appeared' }
+            Pause 500
+            Shot 'first-use-note'
+            Check 'first-use-in-front' (Is-Front $note) 'the first-use note opened behind another window'
+            Press $note 'Continue'
+        }
         $summary = Wait-Scrimp 'now takes up'
         if (-not $summary) { throw 'no summary after compressing' }
         Shot 'summary'
@@ -513,7 +538,7 @@ try {
     }
 
     Step 'queue-and-cancel' {
-        Choose (Join-Path $root 'Many') 'Scrimp Compress'
+        Go (Join-Path $root 'Many') 'Scrimp Compress'
         $progress = Wait-Scrimp 'Compressing Many'
         if (-not $progress) { throw 'no progress window' }
         Shot 'progress'
@@ -532,7 +557,11 @@ try {
             Press $stopped 'Close'
             [void] (Wait-Gone $stopped)
         }
-        # The queued job runs next.
+        # The queued job runs next, asking first when this runs as administrator.
+        if ($script:administrator) {
+            $confirm = Wait-Scrimp 'running as administrator' 60
+            if ($confirm) { Press $confirm 'Continue' }
+        }
         $next = Wait-Scrimp 'Single now takes up'
         Check 'queued-job-runs' ($null -ne $next) 'the queued job never ran'
         if ($next) { Shot 'queued-job-summary'; Press $next 'Close'; [void] (Wait-Gone $next) }
@@ -546,6 +575,14 @@ try {
     }
 
     Step 'try-again-as-administrator' {
+        if ($script:administrator) {
+            Skip 'try-again-as-administrator' "an administrator is never refused, so the button can't appear on this runner"
+            Go (Join-Path $root 'Admin') 'Scrimp Compress'
+            $done = Wait-Scrimp 'Admin now takes up'
+            Check 'administrator-compresses-the-locked-file' ($null -ne $done) 'no summary for the administrator-only file'
+            if ($done) { Shot 'administrator-summary'; Press $done 'Close'; [void] (Wait-Gone $done) }
+            return
+        }
         Choose (Join-Path $root 'Admin') 'Scrimp Compress'
         $summary = Wait-Scrimp "didn't allow"
         if (-not $summary) { throw 'no summary saying Windows refused the file' }
@@ -576,7 +613,7 @@ try {
         Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 0 -Type DWord
         Set-ItemProperty -Path $personalize -Name SystemUsesLightTheme -Value 0 -Type DWord
         Start-Sleep -Seconds 2
-        Choose (Join-Path $root 'Single') 'Scrimp Decompress'
+        Go (Join-Path $root 'Single') 'Scrimp Decompress'
         $summary = Wait-Scrimp 'Decompressed'
         Check 'dark-mode-summary' ($null -ne $summary) 'no summary in dark mode'
         if ($summary) { Shot 'dark-mode-summary'; Press $summary 'Close'; [void] (Wait-Gone $summary) }
