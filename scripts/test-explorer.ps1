@@ -91,28 +91,6 @@ if (-not $AsUser) {
         $blocked = Get-ItemProperty "$($hive):\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked" -ErrorAction SilentlyContinue
         Write-Host "$hive blocked shell extensions: $(if ($blocked) { ($blocked.PSObject.Properties | Where-Object { $_.Name -like '{*' } | ForEach-Object { $_.Name }) -join ', ' })"
     }
-    # An experiment: approve Scrimp's menu for this user, to see whether
-    # that's what the runner wants.
-    $approvedKey = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved'
-    New-Item -Force -Path $approvedKey -ErrorAction SilentlyContinue | Out-Null
-    foreach ($id in '{F67547C1-2D5F-491C-A3C3-DF559DC9612D}', '{89815C1A-8E9B-4ABE-888C-BAF07D0DB257}', '{EC07CD5C-85C0-4589-8432-D26F85911CBF}') {
-        Set-ItemProperty -Path $approvedKey -Name $id -Value 'Scrimp'
-    }
-    Write-Host 'Approved Scrimp for this user (experiment).'
-    # Experiment: Windows 11 24H2 only uses the menu's code when its class
-    # is known machine-wide. Register each class machine-wide with a path
-    # that doesn't exist, keeping the real one per user, to learn whether
-    # Windows then loads the per-user copy (one administrator prompt, ever)
-    # or the machine-wide one (a prompt on every update).
-    $machineClasses = @()
-    foreach ($id in '{F67547C1-2D5F-491C-A3C3-DF559DC9612D}', '{89815C1A-8E9B-4ABE-888C-BAF07D0DB257}', '{EC07CD5C-85C0-4589-8432-D26F85911CBF}') {
-        $key = "HKLM:\SOFTWARE\Classes\CLSID\$id"
-        New-Item -Force -Path "$key\InprocServer32" | Out-Null
-        Set-ItemProperty -Path "$key\InprocServer32" -Name '(default)' -Value 'C:\Program Files\Scrimp\not-here\scrimp_shell.dll'
-        Set-ItemProperty -Path "$key\InprocServer32" -Name 'ThreadingModel' -Value 'Apartment'
-        $machineClasses += $key
-    }
-    Write-Host 'Registered the classes machine-wide, with a path that does not exist.'
 
     $results = Join-Path $Out 'results.txt'
     $done = Join-Path $Out 'done.txt'
@@ -133,7 +111,6 @@ if (-not $AsUser) {
     foreach ($other in @($Exfat, $Refs)) {
         if ($other) { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $other 'explorer-check.txt') }
     }
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $machineClasses
     Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object {
         $in = @($_.Modules | Where-Object { $_.ModuleName -eq 'scrimp_shell.dll' })
         Write-Host "Explorer (pid $($_.Id)) has scrimp_shell.dll loaded: $($in.Count -gt 0)"
@@ -206,6 +183,14 @@ public class ShellMenu {
         [PreserveSig] int GetCommandString(UIntPtr id, uint type, IntPtr reserved, StringBuilder name, uint length);
     }
 
+    [ComImport, Guid("000214F4-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IContextMenu2 {
+        [PreserveSig] int QueryContextMenu(IntPtr hmenu, uint index, uint first, uint last, uint flags);
+        [PreserveSig] int InvokeCommand(IntPtr info);
+        [PreserveSig] int GetCommandString(UIntPtr id, uint type, IntPtr reserved, StringBuilder name, uint length);
+        [PreserveSig] int HandleMenuMsg(uint msg, IntPtr wparam, IntPtr lparam);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     struct Invoke {
         public int cbSize; public int fMask; public IntPtr hwnd; public IntPtr lpVerb;
@@ -276,7 +261,13 @@ public class ShellMenu {
                 uint id = GetMenuItemID(m, i);
                 if (sub == IntPtr.Zero && id != 0xFFFFFFFF && !ids.ContainsKey(name)) ids[name] = id;
             }
-            if (sub != IntPtr.Zero) Read(sub, name + " > ");
+            if (sub != IntPtr.Zero) {
+                // Windows fills a submenu in only when it opens, as a
+                // person opening it would: WM_INITMENUPOPUP.
+                IContextMenu2 menu2 = menu as IContextMenu2;
+                if (menu2 != null) menu2.HandleMenuMsg(0x0117, sub, (IntPtr)i);
+                Read(sub, name + " > ");
+            }
         }
     }
 
@@ -328,6 +319,13 @@ function Words($window) {
 }
 
 # Waits for a window titled Scrimp whose words contain $text.
+# Waits while letting this thread's messages through: Windows carries out a
+# menu choice by sending a message back to the thread that made the menu.
+function Pause([int] $ms) {
+    $until = (Get-Date).AddMilliseconds($ms)
+    while ((Get-Date) -lt $until) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 25 }
+}
+
 function Wait-Scrimp([string] $text, [int] $seconds = 60) {
     $deadline = (Get-Date).AddSeconds($seconds)
     $title = [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'Scrimp')
@@ -335,7 +333,7 @@ function Wait-Scrimp([string] $text, [int] $seconds = 60) {
         foreach ($w in $UIA::RootElement.FindAll($Tree::Children, $title)) {
             if ((Words $w) -like "*$text*") { return $w }
         }
-        Start-Sleep -Milliseconds 250
+        Pause 250
     }
     $null
 }
@@ -344,7 +342,7 @@ function Wait-Gone($window, [int] $seconds = 60) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {
         try { [void] $window.Current.Name } catch { return $true }
-        Start-Sleep -Milliseconds 250
+        Pause 250
     }
     $false
 }
@@ -376,7 +374,7 @@ function Menu([string[]] $paths, [switch] $Shift) {
 }
 function Choose([string] $path, [string] $entry, [switch] $Shift) {
     $m = [ShellMenu]::new(@($path), [bool] $Shift)
-    try { $m.Choose($entry) } finally { $m.Close() }
+    try { $m.Choose($entry); Pause 1000 } finally { $m.Close() }
     Log "chose $entry on $path"
 }
 
@@ -477,7 +475,7 @@ try {
         while (-not $save -and (Get-Date) -lt $deadline) {
             $save = $UIA::RootElement.FindFirst($Tree::Children,
                 [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, "Save Scrimp's report"))
-            Start-Sleep -Milliseconds 250
+            Pause 250
         }
         if (-not $save) { throw "Windows' Save dialog never appeared" }
         Shot 'save-dialog'
@@ -506,7 +504,7 @@ try {
         Shot 'progress'
         Choose (Join-Path $root 'Single') 'Scrimp Compress'
         $deadline = (Get-Date).AddSeconds(15)
-        while ((Words $progress) -notlike '*1 more job is waiting*' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+        while ((Words $progress) -notlike '*1 more job is waiting*' -and (Get-Date) -lt $deadline) { Pause 250 }
         Check 'queue-shown' ((Words $progress) -like '*1 more job is waiting*') (Words $progress)
         Shot 'progress-with-queue'
         Press $progress 'Cancel'
