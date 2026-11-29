@@ -387,6 +387,16 @@ function Wait-Gone($window, [int] $seconds = 60) {
 $ButtonIds = @{ 'Continue' = 100; 'Cancel' = 2; 'Close' = 8 }
 
 function Press($window, [string] $button, [int] $id = -1) {
+    # A window found just as another closed can be the one closing: then
+    # press whichever Scrimp window is showing now.
+    $gone = $true
+    try { [void] $window.Current.Name; $gone = $false } catch {}
+    if ($gone) {
+        $title = [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'Scrimp')
+        $window = $UIA::RootElement.FindFirst($Tree::Children, $title)
+        Log "the window to press had closed, so pressing $button on the Scrimp window showing now"
+        if (-not $window) { Log "no Scrimp window to press $button on"; return }
+    }
     # Windows' own message first, by the button's number, which reliably
     # presses: UI Automation can accept an Invoke on a task dialog button
     # without pressing it.
@@ -611,7 +621,9 @@ try {
         $queued = Wait-Scrimp '1 more job is waiting' 20
         Check 'queue-shown' ($null -ne $queued) 'the progress never said a job was waiting'
         Shot 'progress-with-queue'
-        Press $progress 'Cancel'
+        # The window found at "0 files done" can be the administrator prompt
+        # still closing, so cancel on the one found showing the queue.
+        Press $(if ($queued) { $queued } else { $progress }) 'Cancel'
         Start-Sleep -Milliseconds 300
         Shot 'stopping'
         $stopped = Wait-Scrimp 'Stopped'
