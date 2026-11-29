@@ -115,6 +115,9 @@ if (-not $AsUser) {
     while (-not (Test-Path $done) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
 
     if (Test-Path (Join-Path $Out 'log.txt')) { Get-Content (Join-Path $Out 'log.txt') }
+    $workerTrace = Join-Path $Out 'worker-trace.txt'
+    if (Test-Path $workerTrace) { Write-Host '== What the worker showed'; Get-Content $workerTrace | Select-Object -First 100 }
+    else { Write-Host '== The worker wrote no trace' }
     $trace = Join-Path $Out 'shell-trace.txt'
     if (Test-Path $trace) { Write-Host '== What the menu DLL was asked, and answered'; Get-Content $trace | Select-Object -First 200 }
     foreach ($other in @($Exfat, $Refs)) {
@@ -465,6 +468,7 @@ try {
     $env:SCRIMP_SHELL_LOG = Join-Path $Out 'shell-trace.txt'
     # And everything the worker shows, which Wait-Scrimp reads.
     $env:SCRIMP_WORKER_LOG = $WorkerTrace
+    Log "Worker trace: $env:SCRIMP_WORKER_LOG (this process: $PID)"
     try {
         $object = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'F67547C1-2D5F-491C-A3C3-DF559DC9612D'))
         Log "As an ordinary user, the menu's COM object can be made: $($null -ne $object)"

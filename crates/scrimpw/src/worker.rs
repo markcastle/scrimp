@@ -18,6 +18,7 @@ use crate::Args;
 const TITLE: &str = "Scrimp";
 
 pub fn main(args: &Args) -> ExitCode {
+    trace(|| format!("worker started: pid {}, {args:?}", std::process::id()));
     if args.register_machine || args.unregister_machine {
         return machine_menu(args);
     }
