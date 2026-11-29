@@ -9,9 +9,12 @@ use crate::report::format_size;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
-/// The space Scrimp leaves free: the larger of 1 GB and 2% of the drive.
+/// The space Scrimp leaves free: 1 GB, or 2% of a drive over 50 GB, so a
+/// system drive is never left full. A drive under 10 GB keeps a tenth
+/// instead, because 1 GB would be most or all of it, and decompressing
+/// there could never start.
 pub fn reserve(drive_size: u64) -> u64 {
-    GIB.max(drive_size / 50)
+    (drive_size / 50).max(GIB.min(drive_size / 10))
 }
 
 /// Not enough room to decompress.
@@ -60,8 +63,18 @@ mod tests {
     #[test]
     fn the_reserve_is_one_gigabyte_or_two_percent() {
         assert_eq!(reserve(10 * GIB), GIB);
+        assert_eq!(reserve(50 * GIB), GIB);
         assert_eq!(reserve(500 * GIB), 10 * GIB);
-        assert_eq!(reserve(0), GIB);
+    }
+
+    /// Found by CI: on a 1 GB drive a 1 GB reserve left no room at all, so
+    /// decompressing anything there failed, saying the drive was full.
+    #[test]
+    fn a_small_drive_keeps_a_tenth() {
+        assert_eq!(reserve(GIB), GIB / 10);
+        assert_eq!(reserve(4 * GIB), 4 * GIB / 10);
+        assert_eq!(reserve(0), 0);
+        assert!(check_room(100 * 1024 * 1024, 600 * 1024 * 1024, GIB).is_ok());
     }
 
     #[test]
