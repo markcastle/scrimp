@@ -11,8 +11,9 @@ those test drives.
   powershell -File scripts\test-explorer.ps1 -Out explorer-shots
 
 As administrator it prepares the test folders, including a file only
-administrators can open. It then runs itself again as an ordinary user
-(runas /trustlevel), because that is how people use Scrimp: as an
+administrators can open. It then runs itself again as an ordinary user (a
+scheduled task with limited rights, in the signed-in session, with the same
+filtered token Explorer has), because that is how people use Scrimp: as an
 administrator, Scrimp asks before every job and never offers Try Again as
 Administrator. That second run drives Explorer and the dialogs through
 Windows' UI Automation, the interface screen readers use, writes PASS or
@@ -101,7 +102,15 @@ if (-not $AsUser) {
     foreach ($path in $self, $Out) { if ($path -match '\s') { throw "A path with a space can't be passed to runas: $path" } }
     $command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $self -AsUser -Out $Out -Drive $drive -Exfat $Exfat -Refs $Refs"
     Write-Host "Running the checks as an ordinary user: $command"
-    & runas.exe /trustlevel:0x20000 $command
+    $consent = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').ConsentPromptBehaviorAdmin
+    Write-Host "UAC prompt for administrators (ConsentPromptBehaviorAdmin, 0 = no prompt): $consent"
+    $arguments = $command.Substring('powershell.exe '.Length)
+    $task = 'ScrimpExplorerChecks'
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $task -Principal $principal -Force `
+        -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arguments) | Out-Null
+    Start-ScheduledTask -TaskName $task
     $deadline = (Get-Date).AddMinutes(20)
     while (-not (Test-Path $done) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
 
@@ -115,6 +124,7 @@ if (-not $AsUser) {
         $in = @($_.Modules | Where-Object { $_.ModuleName -eq 'scrimp_shell.dll' })
         Write-Host "Explorer (pid $($_.Id)) has scrimp_shell.dll loaded: $($in.Count -gt 0)"
     }
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
     if (-not (Test-Path $done)) { throw 'The checks never finished. See the screenshots for where they stopped.' }
     $lines = Get-Content $results
     $lines | ForEach-Object { Write-Host $_ }
@@ -444,8 +454,13 @@ try {
                 Start-Sleep -Seconds 2
                 Shot 'menu-show-more-options'
             }
-            $menuItem = $UIA::RootElement.FindFirst($Tree::Descendants,
-                [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'Scrimp Compress'))
+            $menuItem = $null
+            $deadline = (Get-Date).AddSeconds(8)
+            while (-not $menuItem -and (Get-Date) -lt $deadline) {
+                $menuItem = $UIA::RootElement.FindFirst($Tree::Descendants,
+                    [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'Scrimp Compress'))
+                if (-not $menuItem) { Pause 250 }
+            }
             Check 'menu-in-explorer' ($null -ne $menuItem) 'Scrimp Compress not in the menu Explorer opened'
             [Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}')
         } else {
