@@ -363,7 +363,13 @@ function Press($window, [string] $button) {
     $condition = [Windows.Automation.AndCondition]::new(
         [Windows.Automation.PropertyCondition]::new($UIA::ControlTypeProperty, [Windows.Automation.ControlType]::Button),
         [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, $button))
-    $b = $window.FindFirst($Tree::Descendants, $condition)
+    # A dialog's buttons can become readable a moment after its text.
+    $b = $null
+    $deadline = (Get-Date).AddSeconds(10)
+    while (-not $b -and (Get-Date) -lt $deadline) {
+        $b = $window.FindFirst($Tree::Descendants, $condition)
+        if (-not $b) { Pause 200 }
+    }
     if (-not $b) { throw "No '$button' button in: $(Words $window)" }
     $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Log "pressed $button"
