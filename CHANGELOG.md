@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- **The one-line install now installs the whole app**, the Explorer menu included: `irm https://raw.githubusercontent.com/markcastle/scrimp/main/install.ps1 | iex`. It downloads the installer, checks it against the release's checksums and runs it quietly.
+
+### Added
+
+- **A one-line install for just the command line**: `irm https://raw.githubusercontent.com/markcastle/scrimp/main/install-cli.ps1 | iex`.
 
 ## [0.4.1] - 2026-11-28
 

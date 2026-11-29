@@ -1,10 +1,17 @@
-# Installs or updates the Scrimp command line on Windows from the latest GitHub Release.
+# Installs or updates Scrimp on Windows from the latest GitHub Release.
 #
 #   irm https://raw.githubusercontent.com/markcastle/scrimp/main/install.ps1 | iex
 #
-# It downloads scrimp.exe, checks it against the release's checksum file,
-# puts it in your own Programs folder and adds that folder to your PATH. No
-# administrator prompt. Running it again updates to the newest version.
+# The whole app: it downloads the installer, checks it against the
+# release's checksum file and runs it quietly, which adds Scrimp to
+# Explorer's right-click menu and the scrimp command to your PATH, in your
+# own Programs folder. Running it again updates to the newest version.
+#
+# Just the command line, scrimp.exe on your PATH and nothing else:
+#
+#   irm https://raw.githubusercontent.com/markcastle/scrimp/main/install-cli.ps1 | iex
+#
+# (which sets SCRIMP_COMMAND_LINE_ONLY and runs this script).
 #
 # Adapted from Keevoro's install.ps1, with one difference: PATH is edited in
 # the registry directly, so its other entries and its type (usually
@@ -12,7 +19,8 @@
 
 $ErrorActionPreference = 'Stop'
 $repo = 'markcastle/scrimp'
-$assetName = 'scrimp-windows-x64.exe'
+$commandLineOnly = [bool] $env:SCRIMP_COMMAND_LINE_ONLY
+$assetName = if ($commandLineOnly) { 'scrimp-windows-x64.exe' } else { 'Scrimp-windows-x64-setup.exe' }
 $installDir = if ($env:SCRIMP_INSTALL_DIR) { $env:SCRIMP_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Scrimp' }
 
 $headers = @{ 'User-Agent' = 'scrimp-install' }
@@ -49,6 +57,23 @@ if (-not $expected -or $expected -ne $actual) {
 }
 # The file came from the internet; without this Windows asks before running it.
 Unblock-File $tmp
+
+if (-not $commandLineOnly) {
+    # The installer does the rest, exactly as when it's run by hand: the
+    # menu, the worker, PATH and an entry in Installed apps. /D= must come
+    # last, unquoted, even with spaces.
+    Write-Host "Installing Scrimp $($release.tag_name)..."
+    $arguments = @('/S')
+    if ($env:SCRIMP_INSTALL_DIR) { $arguments += "/D=$installDir" }
+    $setup = Start-Process -FilePath $tmp -ArgumentList $arguments -Wait -PassThru
+    Remove-Item $tmp -ErrorAction SilentlyContinue
+    if ($setup.ExitCode -ne 0) {
+        throw "The installer stopped with code $($setup.ExitCode). Running the installer from the release page will show what went wrong: https://github.com/$repo/releases/latest"
+    }
+    if (($env:Path -split ';') -notcontains $installDir) { $env:Path = "$env:Path;$installDir" }
+    Write-Host "Scrimp $($release.tag_name) is installed. Right-click a file or folder and choose Scrimp Compress, or try:  scrimp --help"
+    return
+}
 
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 $exe = Join-Path $installDir 'scrimp.exe'
