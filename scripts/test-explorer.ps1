@@ -387,6 +387,15 @@ function Wait-Gone($window, [int] $seconds = 60) {
 $ButtonIds = @{ 'Continue' = 100; 'Cancel' = 2; 'Close' = 8 }
 
 function Press($window, [string] $button, [int] $id = -1) {
+    # Windows' own message first, by the button's number, which reliably
+    # presses: UI Automation can accept an Invoke on a task dialog button
+    # without pressing it.
+    if ($id -lt 0 -and $ButtonIds.ContainsKey($button)) { $id = $ButtonIds[$button] }
+    if ($id -ge 0) {
+        [void] [Desk]::SendMessage([IntPtr] $window.Current.NativeWindowHandle, 0x0466, [IntPtr] $id, [IntPtr]::Zero)
+        Log "pressed $button (TDM_CLICK_BUTTON $id)"
+        return
+    }
     # 1. UI Automation's usual view.
     $condition = [Windows.Automation.AndCondition]::new(
         [Windows.Automation.PropertyCondition]::new($UIA::ControlTypeProperty, [Windows.Automation.ControlType]::Button),
