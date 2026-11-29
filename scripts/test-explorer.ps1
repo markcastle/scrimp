@@ -116,7 +116,7 @@ if (-not $AsUser) {
 
     if (Test-Path (Join-Path $Out 'log.txt')) { Get-Content (Join-Path $Out 'log.txt') }
     $workerTrace = Join-Path $Out 'worker-trace.txt'
-    if (Test-Path $workerTrace) { Write-Host '== What the worker showed'; Get-Content $workerTrace | Select-Object -First 100 }
+    if (Test-Path $workerTrace) { Write-Host '== What the worker showed'; Get-Content -Encoding UTF8 $workerTrace | Select-Object -First 100 }
     else { Write-Host '== The worker wrote no trace' }
     $trace = Join-Path $Out 'shell-trace.txt'
     if (Test-Path $trace) { Write-Host '== What the menu DLL was asked, and answered'; Get-Content $trace | Select-Object -First 200 }
@@ -352,7 +352,7 @@ function Wait-Scrimp([string] $text, [int] $seconds = 60) {
     $deadline = (Get-Date).AddSeconds($seconds)
     $title = [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'Scrimp')
     while ((Get-Date) -lt $deadline) {
-        $lines = if (Test-Path $WorkerTrace) { @(Get-Content $WorkerTrace) } else { @() }
+        $lines = if (Test-Path $WorkerTrace) { @(Get-Content -Encoding UTF8 $WorkerTrace) } else { @() }
         for ($i = $script:traceRead; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -like "*$text*") {
                 $script:traceRead = $i + 1
@@ -577,11 +577,14 @@ try {
         if (-not $save) { throw "Windows' Save dialog never appeared" }
         Shot 'save-dialog'
         $report = Join-Path $root 'report.csv'
-        $edit = $save.FindFirst($Tree::Descendants, [Windows.Automation.AndCondition]::new(
-            [Windows.Automation.PropertyCondition]::new($UIA::ControlTypeProperty, [Windows.Automation.ControlType]::Edit),
-            [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'File name:')))
-        $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($report)
-        Press $save 'Save'
+        # The file name box has the cursor when the dialog opens, as for a
+        # person: replace what's offered, and press Enter.
+        $save.SetFocus()
+        Pause 500
+        [Windows.Forms.SendKeys]::SendWait('^a')
+        [Windows.Forms.SendKeys]::SendWait($report)
+        Pause 300
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
         $again = Wait-Scrimp 'now takes up'
         Start-Sleep -Milliseconds 500
         $text = if (Test-Path $report) { [IO.File]::ReadAllText($report) } else { '' }
