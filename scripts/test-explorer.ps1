@@ -423,10 +423,6 @@ function Press($window, [string] $button, [int] $id = -1) {
     throw "No '$button' button. The dialog's elements: $($tree.ToString())"
 }
 
-function Buttons($window) {
-    $condition = [Windows.Automation.PropertyCondition]::new($UIA::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
-    @($window.FindAll($Tree::Descendants, $condition) | ForEach-Object { $_.Current.Name })
-}
 
 function Is-Front($window) { [IntPtr] $window.Current.NativeWindowHandle -eq [Desk]::GetForegroundWindow() }
 
@@ -579,7 +575,7 @@ try {
         $report = Join-Path $root 'report.csv'
         # The file name box has the cursor when the dialog opens, as for a
         # person: replace what's offered, and press Enter.
-        $save.SetFocus()
+        try { $save.SetFocus() } catch { Log "the Save dialog wouldn't take focus from here; it has it already" }
         Pause 500
         [Windows.Forms.SendKeys]::SendWait('^a')
         [Windows.Forms.SendKeys]::SendWait($report)
