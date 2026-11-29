@@ -153,6 +153,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class Desk {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
     public static void RightClick(int x, int y) {
@@ -359,20 +360,46 @@ function Wait-Gone($window, [int] $seconds = 60) {
     $false
 }
 
-function Press($window, [string] $button) {
+# The numbers Scrimp gives its dialog buttons (scrimp-win's ui.rs): its own
+# buttons count up from 100 in the order shown, then Windows' own Cancel (2)
+# and Close (8).
+$ButtonIds = @{ 'Continue' = 100; 'Cancel' = 2; 'Close' = 8 }
+
+function Press($window, [string] $button, [int] $id = -1) {
+    # 1. UI Automation's usual view.
     $condition = [Windows.Automation.AndCondition]::new(
         [Windows.Automation.PropertyCondition]::new($UIA::ControlTypeProperty, [Windows.Automation.ControlType]::Button),
         [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, $button))
-    # A dialog's buttons can become readable a moment after its text.
-    $b = $null
-    $deadline = (Get-Date).AddSeconds(10)
-    while (-not $b -and (Get-Date) -lt $deadline) {
+    $deadline = (Get-Date).AddSeconds(3)
+    while ((Get-Date) -lt $deadline) {
         $b = $window.FindFirst($Tree::Descendants, $condition)
-        if (-not $b) { Pause 200 }
+        if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Log "pressed $button"; return }
+        Pause 200
     }
-    if (-not $b) { throw "No '$button' button in: $(Words $window)" }
-    $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    Log "pressed $button"
+    # 2. The raw view, which shows elements the usual view leaves out.
+    $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+    $stack = [Collections.Stack]::new(); $stack.Push($window)
+    $tree = [Text.StringBuilder]::new()
+    while ($stack.Count) {
+        $e = $stack.Pop()
+        try { [void] $tree.Append("[$($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'] ") } catch {}
+        if ($e.Current.Name -eq $button) {
+            $pattern = $null
+            if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref] $pattern)) {
+                $pattern.Invoke(); Log "pressed $button (raw view)"; return
+            }
+        }
+        $child = $walker.GetFirstChild($e)
+        while ($child) { $stack.Push($child); $child = $walker.GetNextSibling($child) }
+    }
+    # 3. Windows' own task dialog message, by the button's number.
+    if ($id -lt 0 -and $ButtonIds.ContainsKey($button)) { $id = $ButtonIds[$button] }
+    if ($id -ge 0) {
+        [void] [Desk]::SendMessage([IntPtr] $window.Current.NativeWindowHandle, 0x0466, [IntPtr] $id, [IntPtr]::Zero)
+        Log "pressed $button (TDM_CLICK_BUTTON $id)"
+        return
+    }
+    throw "No '$button' button. The dialog's elements: $($tree.ToString())"
 }
 
 function Buttons($window) {
@@ -515,7 +542,7 @@ try {
         Check 'summary-in-front' (Is-Front $summary) 'the summary opened behind another window'
         Check 'summary-has-save-report' ((Buttons $summary) -contains 'Save Report…') ((Buttons $summary) -join ', ')
 
-        Press $summary 'Save Report…'
+        Press $summary 'Save Report…' 100
         $save = $null
         $deadline = (Get-Date).AddSeconds(30)
         while (-not $save -and (Get-Date) -lt $deadline) {
@@ -594,7 +621,7 @@ try {
         if (-not $summary) { throw 'no summary saying Windows refused the file' }
         Shot 'refused-summary'
         Check 'try-again-offered' ((Buttons $summary) -contains 'Try Again as Administrator') ((Buttons $summary) -join ', ')
-        Press $summary 'Try Again as Administrator'
+        Press $summary 'Try Again as Administrator' 101
         # Windows' administrator prompt would appear here on a PC; the runner
         # has none, so the elevated worker starts straight away.
         $confirm = Wait-Scrimp 'running as administrator'
