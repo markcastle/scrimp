@@ -146,7 +146,7 @@ Each release carries:
 | File | For |
 | --- | --- |
 | `Scrimp-windows-x64-setup.exe` | The installer: the menu, the worker and the command line, per user |
-| `scrimp-windows-x64.exe` | The command line on its own, for `install.ps1` |
+| `scrimp-windows-x64.exe` | The command line on its own, for `install-cli.ps1` |
 | `sbom-scrimp.cdx.json`, `sbom-scrimpw.cdx.json`, `sbom-scrimp_shell.cdx.json` | Software bills of materials (CycloneDX): every crate in each program, with its version and licence, for answering "is Scrimp affected?" when a crate has a security problem |
 | `SHA256SUMS` | Checking any of the above arrived intact |
 | `winget-MarkCastle.Scrimp-<version>.zip` | The manifest for winget, added just after the release opens (below) |
@@ -157,7 +157,14 @@ Each release carries:
 
 CI's `installer` job runs `scripts/test-installer.ps1`: a silent install into a folder with spaces in its name, a check of every file, registry entry and the PATH, a second install over the top, and an uninstall that must leave PATH exactly as it was.
 
-`install.ps1` asks GitHub for the latest release, downloads `scrimp-windows-x64.exe`, checks it against `SHA256SUMS`, and puts it in `%LOCALAPPDATA%\Programs\Scrimp` as `scrimp.exe`. Running it again updates. It needs no administrator.
+There are two one-line installs, both run from PowerShell and both safe to run again to update:
+
+| Script | Installs |
+| --- | --- |
+| `install.ps1` | The whole app. It downloads `Scrimp-windows-x64-setup.exe`, checks it against `SHA256SUMS`, clears the "downloaded from the internet" mark and runs it with `/S`, so the result is exactly the installer's. |
+| `install-cli.ps1` | Just the command line. It sets `SCRIMP_COMMAND_LINE_ONLY` and runs `install.ps1`, which then downloads `scrimp-windows-x64.exe`, checks it, and puts it in `%LOCALAPPDATA%\Programs\Scrimp` as `scrimp.exe`, adding that folder to PATH itself. |
+
+`SCRIMP_INSTALL_DIR` chooses another folder for either. Neither needs an administrator. CI's `install-script` job runs both against the published release.
 
 ### How Scrimp is added to PATH
 

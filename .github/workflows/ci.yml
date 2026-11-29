@@ -31,7 +31,7 @@ jobs:
         shell: pwsh
         run: |
           $failed = $false
-          foreach ($script in @('install.ps1') + (Get-ChildItem scripts -Filter *.ps1 | ForEach-Object FullName)) {
+          foreach ($script in @('install.ps1', 'install-cli.ps1') + (Get-ChildItem scripts -Filter *.ps1 | ForEach-Object FullName)) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$errors) | Out-Null
             if ($errors) { $errors | ForEach-Object { Write-Error "$($script): $($_.Message)" }; $failed = $true }
@@ -119,3 +119,39 @@ jobs:
           name: Scrimp installer
           path: installers/*
           retention-days: 14
+
+  # The one-line installs, run from this branch against the published
+  # release: the whole app, checked and uninstalled, then the command line
+  # on its own into a folder of its own.
+  install-script:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the whole app with install.ps1
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ./install.ps1
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Scrimp'
+          foreach ($file in 'scrimp.exe', 'scrimpw.exe', 'uninstall.exe') {
+            if (-not (Test-Path (Join-Path $dir $file))) { throw "install.ps1 didn't install $file" }
+          }
+          if (-not (Test-Path 'HKCU:\Software\Classes\*\shell\ScrimpCompress')) { throw "install.ps1 didn't add the menu" }
+          & (Join-Path $dir 'scrimp.exe') --version
+          Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
+          # The uninstaller copies itself to TEMP and finishes from there.
+          Start-Sleep -Seconds 10
+          if (Test-Path (Join-Path $dir 'scrimp.exe')) { throw 'Uninstalling left scrimp.exe behind' }
+      - name: Install just the command line
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SCRIMP_COMMAND_LINE_ONLY: '1'
+          SCRIMP_INSTALL_DIR: ${{ runner.temp }}\scrimp-cli
+        run: |
+          ./install.ps1
+          $exe = Join-Path $env:SCRIMP_INSTALL_DIR 'scrimp.exe'
+          if (-not (Test-Path $exe)) { throw "install.ps1 didn't install scrimp.exe" }
+          if (Test-Path (Join-Path $env:SCRIMP_INSTALL_DIR 'scrimpw.exe')) { throw 'The command line install added more than the command line' }
+          & $exe --version
