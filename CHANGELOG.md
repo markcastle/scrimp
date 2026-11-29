@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - **Scrimp in the right-click menu on Windows 11.** Newer Windows ignored Scrimp's menu, which was registered for your account only. On Windows 11 the installer now asks once, through Windows' administrator prompt, to add a small entry for the whole computer. Scrimp itself still runs as you, and updates don't ask again. Saying no still installs Scrimp; the `scrimp` command works either way.
+- **Decompressing on a small drive.** Scrimp keeps some of a drive free so it never fills it, but on a drive under about 10 GB that reserve was 1 GB, which could be the whole drive, so nothing there could be decompressed. A small drive now keeps a tenth of its size free instead.
+- **Clearer words when the drive would be too full.** Files Scrimp leaves alone to keep the drive from filling are now described as left as they were, not as "couldn't be finished because the drive is full".
+- **No wrong count after stopping.** A stopped job said "Stopped before 3 files" when far more were never reached. It now just says it stopped, and that files already done keep their new size.
 
 ### Changed
 

@@ -57,8 +57,8 @@ impl Group {
                 "Windows didn't allow changes to {n} files.",
             ),
             Group::NoSpace => (
-                "1 file couldn't be finished because the drive is full.",
-                "{n} files couldn't be finished because the drive is full.",
+                "1 file was left as it was, because changing it would leave the drive too full.",
+                "{n} files were left as they were, because changing them would leave the drive too full.",
             ),
             Group::Gone => (
                 "1 file was moved or deleted while Scrimp was working.",
@@ -267,7 +267,14 @@ impl Report {
                 (Mode::Decompress, _) => format!("{} files weren't compressed.", format_count(n)),
             });
         }
-        lines.extend(self.groups.iter().map(|(group, n)| group.sentence(*n)));
+        // Stopped jobs are told by whoever stopped them: the count here is
+        // only the files already queued, not every file never reached.
+        lines.extend(
+            self.groups
+                .iter()
+                .filter(|(group, _)| **group != Group::Cancelled)
+                .map(|(group, n)| group.sentence(*n)),
+        );
         if self.virtual_disk && self.changed > 0 {
             lines.push(match self.mode {
                 Mode::Compress => "This is a virtual disk (VHDX). The space is saved inside it, but the VHDX file itself only gets smaller once it's compacted.".into(),
@@ -429,7 +436,7 @@ mod tests {
                 "1 file was already compressed.",
                 "1 file is in use by another app.",
                 "Windows didn't allow changes to 1 file.",
-                "1 file couldn't be finished because the drive is full.",
+                "1 file was left as it was, because changing it would leave the drive too full.",
                 "1 file was moved or deleted while Scrimp was working.",
                 "1 file couldn't be changed.",
                 "1 file is already as small as it can be.",
@@ -443,7 +450,6 @@ mod tests {
                 "1 file wasn't compressed because Windows' compression driver isn't running on its drive. Choose For Files That Change to use NTFS compression there instead.",
                 "2 files were left alone because Scrimp couldn't tell how they're stored.",
                 "1 folder couldn't be opened, so the files in it were left alone.",
-                "Stopped before 1 file.",
             ]
         );
     }
@@ -465,7 +471,6 @@ mod tests {
             [
                 "3 files were already compressed.",
                 "862 files are already as small as they can be.",
-                "Stopped before 1,200 files.",
             ]
         );
     }

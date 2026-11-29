@@ -39,7 +39,7 @@ You can give several files and folders at once. A file or folder inside another 
 scrimp decompress "D:\Games"
 ```
 
-Removes compression, so files take their full size again. Before each file, Scrimp checks there's room, and it always leaves the larger of 1 GB or 2% of the drive free.
+Removes compression, so files take their full size again. Before each file, Scrimp checks there's room, and it always leaves some of the drive free: 1 GB, or 2% of a drive over 50 GB, or a tenth of a drive under 10 GB.
 
 ### Inspect
 

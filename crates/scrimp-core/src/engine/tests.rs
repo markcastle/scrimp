@@ -525,7 +525,9 @@ fn cancelling_lets_the_file_in_progress_finish_and_starts_no_more() {
             .values()
             .all(|o| compressed_with(o).is_some() || *o == Outcome::Cancelled)
     );
-    assert!(report.summary(None).last().unwrap().starts_with("Stopped before"));
+    // The summary gives no "stopped before" count: it would only count the
+    // files already queued. Whoever stopped the job says it stopped.
+    assert!(report.summary(None).iter().all(|line| !line.contains("Stopped")));
 }
 
 #[test]
