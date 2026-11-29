@@ -678,7 +678,8 @@ try {
         Set-ItemProperty -Path $personalize -Name SystemUsesLightTheme -Value 0 -Type DWord
         Start-Sleep -Seconds 2
         Go (Join-Path $root 'Single') 'Scrimp Decompress'
-        $summary = Wait-Scrimp 'Decompressed'
+        # Any decompress summary will do: this checks dark mode, not decompressing.
+        $summary = Wait-Scrimp 'decompress'
         Check 'dark-mode-summary' ($null -ne $summary) 'no summary in dark mode'
         if ($summary) { Shot 'dark-mode-summary'; Press $summary 'Close'; [void] (Wait-Gone $summary) }
         Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 1 -Type DWord
