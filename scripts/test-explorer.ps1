@@ -99,22 +99,20 @@ if (-not $AsUser) {
         Set-ItemProperty -Path $approvedKey -Name $id -Value 'Scrimp'
     }
     Write-Host 'Approved Scrimp for this user (experiment).'
-    # Probes: a plain machine-wide entry that opens Notepad, and Scrimp's
-    # handler registered machine-wide too, to tell per-user from
-    # machine-wide registration. Removed at the end.
-    $machineVerb = 'HKLM:\SOFTWARE\Classes\*\shell\ScrimpProbeMachine'
-    New-Item -Force -Path "$machineVerb\command" | Out-Null
-    Set-ItemProperty -Path $machineVerb -Name '(default)' -Value 'Scrimp probe machine'
-    Set-ItemProperty -Path "$machineVerb\command" -Name '(default)' -Value 'notepad.exe "%1"'
-    $dll = (Get-ItemProperty 'HKCU:\Software\Classes\CLSID\{F67547C1-2D5F-491C-A3C3-DF559DC9612D}\InprocServer32').'(default)'
-    $machineClass = 'HKLM:\SOFTWARE\Classes\CLSID\{F67547C1-2D5F-491C-A3C3-DF559DC9612D}\InprocServer32'
-    New-Item -Force -Path $machineClass | Out-Null
-    Set-ItemProperty -Path $machineClass -Name '(default)' -Value $dll
-    Set-ItemProperty -Path $machineClass -Name 'ThreadingModel' -Value 'Apartment'
-    $machineHandler = 'HKLM:\SOFTWARE\Classes\*\shell\ScrimpMachineHandler'
-    New-Item -Force -Path $machineHandler | Out-Null
-    Set-ItemProperty -Path $machineHandler -Name 'ExplorerCommandHandler' -Value '{F67547C1-2D5F-491C-A3C3-DF559DC9612D}'
-    Write-Host 'Added machine-wide probes.'
+    # Experiment: Windows 11 24H2 only uses the menu's code when its class
+    # is known machine-wide. Register each class machine-wide with a path
+    # that doesn't exist, keeping the real one per user, to learn whether
+    # Windows then loads the per-user copy (one administrator prompt, ever)
+    # or the machine-wide one (a prompt on every update).
+    $machineClasses = @()
+    foreach ($id in '{F67547C1-2D5F-491C-A3C3-DF559DC9612D}', '{89815C1A-8E9B-4ABE-888C-BAF07D0DB257}', '{EC07CD5C-85C0-4589-8432-D26F85911CBF}') {
+        $key = "HKLM:\SOFTWARE\Classes\CLSID\$id"
+        New-Item -Force -Path "$key\InprocServer32" | Out-Null
+        Set-ItemProperty -Path "$key\InprocServer32" -Name '(default)' -Value 'C:\Program Files\Scrimp\not-here\scrimp_shell.dll'
+        Set-ItemProperty -Path "$key\InprocServer32" -Name 'ThreadingModel' -Value 'Apartment'
+        $machineClasses += $key
+    }
+    Write-Host 'Registered the classes machine-wide, with a path that does not exist.'
 
     $results = Join-Path $Out 'results.txt'
     $done = Join-Path $Out 'done.txt'
@@ -135,7 +133,7 @@ if (-not $AsUser) {
     foreach ($other in @($Exfat, $Refs)) {
         if ($other) { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $other 'explorer-check.txt') }
     }
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $machineVerb, $machineHandler, 'HKLM:\SOFTWARE\Classes\CLSID\{F67547C1-2D5F-491C-A3C3-DF559DC9612D}'
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $machineClasses
     Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object {
         $in = @($_.Modules | Where-Object { $_.ModuleName -eq 'scrimp_shell.dll' })
         Write-Host "Explorer (pid $($_.Id)) has scrimp_shell.dll loaded: $($in.Count -gt 0)"
@@ -427,45 +425,6 @@ try {
             $m = Menu (Join-Path $other 'explorer-check.txt')
             Check "menu-none-on-$($other.TrimEnd(':\'))" (-not ($m | Where-Object { $_ -like 'Scrimp*' })) ($m -join ', ')
         }
-    }
-
-    Step 'registration-experiments' {
-        # Which registry values make the shell take up Scrimp's entry on this
-        # Windows. Each variant changes the file verb, tells the shell, builds
-        # the menu again and records whether Scrimp Compress appears.
-        Add-Type -Namespace Scrimp -Name Notify -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
-        $verb = 'HKCU:\Software\Classes\*\shell\ScrimpCompress'
-        $file = Join-Path $root 'Single\plain.txt'
-        $variants = [ordered]@{
-            'as installed' = @{}
-            'CommandStateSync' = @{ CommandStateSync = '' }
-            'MUIVerb' = @{ MUIVerb = 'Scrimp Compress' }
-            'default value' = @{ '(default)' = 'Scrimp Compress' }
-            'MultiSelectModel Player' = @{ MultiSelectModel = 'Player' }
-            'all of them' = @{ CommandStateSync = ''; MUIVerb = 'Scrimp Compress'; '(default)' = 'Scrimp Compress'; MultiSelectModel = 'Player' }
-        }
-        $userProbe = 'HKCU:\Software\Classes\*\shell\ScrimpProbeUser'
-        New-Item -Force -Path "$userProbe\command" | Out-Null
-        Set-ItemProperty -Path $userProbe -Name '(default)' -Value 'Scrimp probe user'
-        Set-ItemProperty -Path "$userProbe\command" -Name '(default)' -Value 'notepad.exe "%1"'
-        [Scrimp.Notify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
-        Start-Sleep -Milliseconds 500
-        $probe = Menu $file
-        Log "plain per-user entry shows: $($probe -contains 'Scrimp probe user'); plain machine-wide entry shows: $($probe -contains 'Scrimp probe machine'); entries named Scrimp: $(($probe | Where-Object { $_ -like 'Scrimp*' }) -join ', ')"
-        Remove-Item -Recurse -Force $userProbe
-        foreach ($name in $variants.Keys) {
-            $values = $variants[$name]
-            foreach ($value in $values.Keys) { Set-ItemProperty -Path $verb -Name $value -Value $values[$value] }
-            [Scrimp.Notify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
-            Start-Sleep -Milliseconds 500
-            $shown = (Menu $file) -contains 'Scrimp Compress'
-            Log "registration with $name : Scrimp Compress shows: $shown"
-            foreach ($value in $values.Keys) {
-                if ($value -eq '(default)') { Set-ItemProperty -Path $verb -Name '(default)' -Value '' }
-                else { Remove-ItemProperty -Path $verb -Name $value -ErrorAction SilentlyContinue }
-            }
-        }
-        [Scrimp.Notify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
     }
 
     Step 'menu-in-explorer' {
