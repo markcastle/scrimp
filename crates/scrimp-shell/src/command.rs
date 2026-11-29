@@ -26,6 +26,7 @@ use windows::Win32::UI::Shell::{
 use windows_core::{BOOL, GUID, HRESULT, PWSTR, Ref, Result, implement};
 
 use crate::launch::{submit, this_dll, worker_beside};
+use crate::trace::trace;
 
 /// Live objects, so Explorer knows when the DLL can be unloaded.
 pub(crate) static LIVE: AtomicUsize = AtomicUsize::new(0);
@@ -227,7 +228,8 @@ pub(crate) fn paths_of(items: Ref<IShellItemArray>) -> Result<Vec<PathBuf>> {
 }
 
 impl IExplorerCommand_Impl for Command_Impl {
-    fn GetTitle(&self, _items: Ref<IShellItemArray>) -> Result<PWSTR> {
+    fn GetTitle(&self, items: Ref<IShellItemArray>) -> Result<PWSTR> {
+        trace(|| format!("{} GetTitle (items: {})", self.title(), items.is_some()));
         guard(|| {
             self.check_panic();
             co_string(self.title())
@@ -235,10 +237,12 @@ impl IExplorerCommand_Impl for Command_Impl {
     }
 
     fn GetIcon(&self, _items: Ref<IShellItemArray>) -> Result<PWSTR> {
+        trace(|| format!("{} GetIcon: none", self.title()));
         Err(E_NOTIMPL.into())
     }
 
     fn GetToolTip(&self, _items: Ref<IShellItemArray>) -> Result<PWSTR> {
+        trace(|| format!("{} GetToolTip: none", self.title()));
         Err(E_NOTIMPL.into())
     }
 
@@ -254,10 +258,31 @@ impl IExplorerCommand_Impl for Command_Impl {
     fn GetState(&self, items: Ref<IShellItemArray>, ok_to_be_slow: BOOL) -> Result<u32> {
         guard(|| {
             self.check_panic();
-            let Ok(paths) = paths_of(items) else {
-                return Ok(ECS_HIDDEN.0 as u32);
+            let given = items.is_some();
+            let paths = match paths_of(items) {
+                Ok(paths) => paths,
+                Err(e) => {
+                    trace(|| {
+                        format!(
+                            "{} GetState: hidden, the selection has no file system paths ({e})",
+                            self.title()
+                        )
+                    });
+                    return Ok(ECS_HIDDEN.0 as u32);
+                }
             };
-            let shows = self.shows_for(&paths, ok_to_be_slow.as_bool())?;
+            let shows = self.shows_for(&paths, ok_to_be_slow.as_bool());
+            trace(|| {
+                format!(
+                    "{} GetState (items: {}, {} paths, first {:?}, can be slow: {}): {shows:?}",
+                    self.title(),
+                    given,
+                    paths.len(),
+                    paths.first(),
+                    ok_to_be_slow.as_bool()
+                )
+            });
+            let shows = shows?;
             Ok(if shows {
                 ECS_ENABLED.0 as u32
             } else {
@@ -267,6 +292,7 @@ impl IExplorerCommand_Impl for Command_Impl {
     }
 
     fn Invoke(&self, items: Ref<IShellItemArray>, _context: Ref<IBindCtx>) -> Result<()> {
+        trace(|| format!("{} Invoke", self.title()));
         guard(|| {
             self.check_panic();
             let paths = paths_of(items)?;
@@ -281,6 +307,7 @@ impl IExplorerCommand_Impl for Command_Impl {
         guard(|| {
             self.check_panic();
             let submenu = self.kind == Kind::Compress && self.choice.is_none() && shift_held();
+            trace(|| format!("{} GetFlags: submenu {submenu}", self.title()));
             Ok(if submenu {
                 ECF_HASSUBCOMMANDS.0 as u32
             } else {

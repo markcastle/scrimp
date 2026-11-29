@@ -18,6 +18,7 @@ use crate::Args;
 const TITLE: &str = "Scrimp";
 
 pub fn main(args: &Args) -> ExitCode {
+    trace(|| format!("worker started: pid {}, {args:?}", std::process::id()));
     if args.register_machine || args.unregister_machine {
         return machine_menu(args);
     }
@@ -209,9 +210,37 @@ pub(crate) trait Screen {
 /// The real thing: Windows' dialogs and Windows' administrator prompt.
 struct Dialogs;
 
+/// An opt-in record of what the worker shows and what was chosen, for
+/// finding out what a person saw, and for CI's Explorer checks: Windows'
+/// accessibility interface reads almost nothing of a task dialog. Set
+/// `SCRIMP_WORKER_LOG` to a file's path; each line is appended there.
+fn trace(line: impl FnOnce() -> String) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("SCRIMP_WORKER_LOG") else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{}", line().replace('\n', " / "));
+    }
+}
+
 impl Screen for Dialogs {
     fn progress(&self, _headline: &str, poll: &mut dyn FnMut() -> ProgressView, cancel: &mut dyn FnMut()) {
-        ui::progress(TITLE, poll, cancel);
+        let mut last = String::new();
+        let mut traced = || {
+            let view = poll();
+            let now = format!("{} | {}", view.headline, view.detail);
+            if now != last {
+                trace(|| format!("progress: {now}"));
+                last = now;
+            }
+            view
+        };
+        let mut cancelled = || {
+            trace(|| "pressed: Cancel".to_string());
+            cancel();
+        };
+        ui::progress(TITLE, &mut traced, &mut cancelled);
     }
     fn ask(
         &self,
@@ -221,7 +250,16 @@ impl Screen for Dialogs {
         buttons: &[Button<'_>],
         finish: Finish,
     ) -> Option<usize> {
-        ui::ask(TITLE, headline, body, details, buttons, finish)
+        trace(|| {
+            let names: Vec<&str> = buttons.iter().map(|b| b.text).collect();
+            format!("asked: {headline} | {body} | buttons: {}", names.join(", "))
+        });
+        let answer = ui::ask(TITLE, headline, body, details, buttons, finish);
+        trace(|| match answer {
+            Some(i) => format!("pressed: {}", buttons.get(i).map_or("?", |b| b.text)),
+            None => "pressed: Close or Cancel".to_string(),
+        });
+        answer
     }
     fn elevated(&self) -> bool {
         scrimp_win::is_elevated()

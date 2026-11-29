@@ -120,6 +120,38 @@ jobs:
           path: installers/*
           retention-days: 14
 
+  # Scrimp tried the way a person does, on a real Windows desktop: the real
+  # installer, then Explorer's right-click menu and Scrimp's own windows,
+  # driven through UI Automation as an ordinary user, on the VHDX test drives
+  # only. Every step is screenshotted; the screenshots are kept on the run's
+  # page for anyone to look over. See scripts/test-explorer.ps1.
+  explorer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installer
+      - name: Build the installer
+        shell: bash
+        run: scripts/build-installer.sh
+      - name: Install Scrimp
+        shell: pwsh
+        run: Start-Process installers\Scrimp-windows-x64-setup.exe -ArgumentList '/S' -Wait
+      - name: Make the test drives
+        shell: pwsh
+        run: ./scripts/test-volumes.ps1
+      # Windows PowerShell, which has UI Automation; PowerShell 7 doesn't.
+      - name: Try Scrimp through Explorer
+        shell: powershell
+        run: .\scripts\test-explorer.ps1 -Out explorer-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Explorer screenshots
+          path: explorer-shots
+          retention-days: 14
   # The one-line installs, run from this branch against the published
   # release: the whole app, checked and uninstalled, then the command line
   # on its own into a folder of its own.
