@@ -204,6 +204,26 @@ This affects the plan's promise that a mounted VHDX "just works". On this Window
 
 Whether Windows 10 and 11 desktops attach WOF to a newly mounted VHDX by themselves is the most important thing to try on a real PC.
 
+## The menu on Windows 11
+
+Found by CI's Explorer job on Windows build 26100 (the build Windows 11 24H2 shares), not in Phase 0, which only had Windows 10's behaviour to go on.
+
+**Windows ignores a menu handler registered only per user.** Scrimp's entries (`HKCU\Software\Classes\*\shell\ScrimpCompress` with `ExplorerCommandHandler`) and its class (`HKCU\Software\Classes\CLSID\{id}`) were both in place, the class could be created with `CoCreateInstance`, and yet the shell never asked for it: Scrimp's own trace showed no call at all while Explorer built the menu. Windows 10 uses the same registration without complaint.
+
+What was ruled out, one run each:
+
+| Tried | Result |
+| --- | --- |
+| A policy (`EnforceShellExtensionSecurity`), or Scrimp on a blocked list | Neither set; approving Scrimp changed nothing |
+| `CommandStateSync`, `MUIVerb`, a default value, `MultiSelectModel` on the verb | No difference, alone or together |
+| A plain per-user verb with a command, no handler | Shows: per-user verbs are read |
+| The class registered machine-wide (`HKLM`) too | **Scrimp's entries show** |
+| The class machine-wide with a path that doesn't exist, the real one per user | **Scrimp's entries show, and the DLL loads from the per-user path** |
+
+So Windows only needs the class to be **known** machine-wide; COM still prefers the per-user registration when it loads it. This looks like Microsoft's hardening against per-user COM hijacking of Explorer.
+
+**What Scrimp does:** on Windows 11 and newer (build 22000 and up), the installer adds the machine-wide class once, through Windows' administrator prompt, with `scrimpw --register-machine`. Its path deliberately points nowhere (`C:\Program Files\Scrimp\installed-per-user\scrimp_shell.dll`), so another user's Explorer never loads a DLL from this user's folder. Updates only change the per-user path, so they never ask again. Uninstalling removes it, which asks once more. A signed package, which needs no administrator, replaces this once Scrimp is signed.
+
 ## Windows' own compressed files
 
 On the runner, system files such as `notepad.exe` and `ntdll.dll` are already compressed with WOF LZX through the ordinary file provider, not the WIM provider. They look exactly like files Scrimp compressed. So "WIM-backed" detection alone doesn't protect Windows' own files; the protected folders list in the plan is what does.

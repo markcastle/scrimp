@@ -1,4 +1,6 @@
-//! Reading and writing the current user's registry, as plain strings.
+//! Reading and writing the registry, as plain strings: the current user's
+//! part, and, for the one machine-wide entry Windows 11 needs, the
+//! machine's (docs/windows-api.md, "The menu on Windows 11").
 //!
 //! Values are read exactly as stored: an expandable string such as
 //! `%USERPROFILE%\bin` comes back unexpanded, with its type, so it can be
@@ -6,9 +8,9 @@
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_ALL_ACCESS, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
-    RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW,
-    RegDeleteTreeW, RegGetValueW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ,
+    REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW,
+    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetValueExW,
 };
 use windows::core::PCWSTR;
 
@@ -41,16 +43,39 @@ fn check(code: WIN32_ERROR) -> Result<(), Error> {
     }
 }
 
+/// Which part of the registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hive {
+    /// `HKEY_CURRENT_USER`: this user's, writable without an administrator.
+    User,
+    /// `HKEY_LOCAL_MACHINE`: the whole computer's, which needs one.
+    Machine,
+}
+
+impl Hive {
+    fn key(self) -> HKEY {
+        match self {
+            Hive::User => HKEY_CURRENT_USER,
+            Hive::Machine => HKEY_LOCAL_MACHINE,
+        }
+    }
+}
+
 /// Sets a string value under `HKEY_CURRENT_USER`, creating the key if
 /// needed. `name` of `None` is the key's default value.
 pub fn set(key: &str, name: Option<&str>, value: &str, kind: Kind) -> Result<(), Error> {
+    set_in(Hive::User, key, name, value, kind)
+}
+
+/// Sets a string value in `hive`, creating the key if needed.
+pub fn set_in(hive: Hive, key: &str, name: Option<&str>, value: &str, kind: Kind) -> Result<(), Error> {
     let key_w = wide(key);
     let mut handle = HKEY::default();
     // SAFETY: `key_w` is NUL-terminated and outlives the call; `handle` is a
     // live local the call fills in.
     check(unsafe {
         RegCreateKeyExW(
-            HKEY_CURRENT_USER,
+            hive.key(),
             PCWSTR(key_w.as_ptr()),
             None,
             PCWSTR::null(),
@@ -80,6 +105,11 @@ pub fn set(key: &str, name: Option<&str>, value: &str, kind: Kind) -> Result<(),
 /// Reads a string value exactly as stored, with its kind, or `None` if it
 /// isn't there.
 pub fn get_raw(key: &str, name: Option<&str>) -> Result<Option<(String, Kind)>, Error> {
+    get_raw_in(Hive::User, key, name)
+}
+
+/// Reads a string value from `hive` exactly as stored, with its kind.
+pub fn get_raw_in(hive: Hive, key: &str, name: Option<&str>) -> Result<Option<(String, Kind)>, Error> {
     let key_w = wide(key);
     let name_w = name.map(wide);
     let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
@@ -87,7 +117,7 @@ pub fn get_raw(key: &str, name: Option<&str>) -> Result<Option<(String, Kind)>, 
     // SAFETY: asks only for the size; both strings are NUL-terminated.
     let first = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            hive.key(),
             PCWSTR(key_w.as_ptr()),
             name_ptr(&name_w),
             flags,
@@ -106,7 +136,7 @@ pub fn get_raw(key: &str, name: Option<&str>) -> Result<Option<(String, Kind)>, 
     // `kind` is a live local.
     check(unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            hive.key(),
             PCWSTR(key_w.as_ptr()),
             name_ptr(&name_w),
             flags,
@@ -131,9 +161,14 @@ pub fn get(key: &str, name: Option<&str>) -> Result<Option<String>, Error> {
 
 /// Deletes a key and everything under it. A key that isn't there is fine.
 pub fn delete_tree(key: &str) -> Result<(), Error> {
+    delete_tree_in(Hive::User, key)
+}
+
+/// Deletes a key in `hive` and everything under it.
+pub fn delete_tree_in(hive: Hive, key: &str) -> Result<(), Error> {
     let key_w = wide(key);
     // SAFETY: `key_w` is NUL-terminated and outlives the call.
-    match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(key_w.as_ptr())) } {
+    match unsafe { RegDeleteTreeW(hive.key(), PCWSTR(key_w.as_ptr())) } {
         ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
         other => check(other),
     }

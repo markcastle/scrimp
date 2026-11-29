@@ -395,7 +395,8 @@ scrimp/
 ├── LICENSE                    MIT
 ├── TRADEMARKS.md              the Scrimp name and icon (Keevoro's, adapted)
 ├── README.md
-├── install.ps1                one-line install of the CLI from the latest release
+├── install.ps1                one-line install of the whole app from the latest release
+├── install-cli.ps1            one-line install of the CLI alone
 ├── crates/
 │   ├── scrimp-win/            wof.rs, ntfs.rs, handle.rs, volume.rs, storage.rs,
 │   │                          enumerate.rs, user_path.rs, error.rs
@@ -634,7 +635,8 @@ There is no `checkForUpdates` setting. Scrimp never checks for updates in the ba
 
 | Way | Gets you | Who it's for |
 | --- | --- | --- |
-| `irm https://raw.githubusercontent.com/<owner>/scrimp/main/install.ps1 \| iex` | The CLI only, on the user's PATH | 0.1 users and scripters. Same as Keevoro's one-liner. |
+| `irm https://raw.githubusercontent.com/<owner>/scrimp/main/install.ps1 \| iex` | The whole app, through the installer run quietly | Anyone, in one line. Same idea as Keevoro's one-liner. |
+| `irm https://raw.githubusercontent.com/<owner>/scrimp/main/install-cli.ps1 \| iex` | The CLI only, on the user's PATH | Scripters and servers. |
 | `Scrimp-windows-x64-setup.exe` | The CLI, the worker, the Explorer menu, Start menu entries, an uninstaller | Everyone, from 0.3 |
 
 Both install to the same folder, so someone who started with the one-liner can run the installer later and nothing is duplicated.
