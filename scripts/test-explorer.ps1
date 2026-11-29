@@ -481,7 +481,7 @@ try {
             }
             # The screenshots show the real menu; UI Automation can't always
             # read Explorer's popup, so this is recorded, not judged.
-            Log "Explorer's own menu, read through UI Automation, has Scrimp Compress: $($null -ne $menuItem)'
+            Log "Explorer's own menu, read through UI Automation, has Scrimp Compress: $($null -ne $menuItem)"
             [Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}')
         } else {
             Fail 'menu-in-explorer' "Explorer didn't show plain"
