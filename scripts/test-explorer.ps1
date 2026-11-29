@@ -323,15 +323,19 @@ function Shot([string] $name) {
     Log "screenshot $file"
 }
 
-# Every bit of text and every button name in a window, as one string.
-function Words($window) {
-    try {
-        ($window.FindAll($Tree::Descendants, [Windows.Automation.Condition]::TrueCondition) |
-            ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' | '
-    } catch { '' }
+# Windows' accessibility interface reads almost nothing of a task dialog,
+# so Scrimp's worker says what it shows (SCRIMP_WORKER_LOG): a line per
+# dialog with its headline, text and buttons, and per progress update.
+$WorkerTrace = Join-Path $Out 'worker-trace.txt'
+$script:traceRead = 0
+$script:lastLine = ''
+
+# What the dialog last found by Wait-Scrimp says, and its buttons.
+function Words($window) { $script:lastLine }
+function Buttons($window) {
+    if ($script:lastLine -match 'buttons: (.*)$') { @($Matches[1] -split ', ' | Where-Object { $_ }) } else { @() }
 }
 
-# Waits for a window titled Scrimp whose words contain $text.
 # Waits while letting this thread's messages through: Windows carries out a
 # menu choice by sending a message back to the thread that made the menu.
 function Pause([int] $ms) {
@@ -339,12 +343,26 @@ function Pause([int] $ms) {
     while ((Get-Date) -lt $until) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 25 }
 }
 
+# Waits for Scrimp to show something containing $text, then returns its
+# window. Lines are read in order, so each wait starts after the last.
 function Wait-Scrimp([string] $text, [int] $seconds = 60) {
     $deadline = (Get-Date).AddSeconds($seconds)
     $title = [Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'Scrimp')
     while ((Get-Date) -lt $deadline) {
-        foreach ($w in $UIA::RootElement.FindAll($Tree::Children, $title)) {
-            if ((Words $w) -like "*$text*") { return $w }
+        $lines = if (Test-Path $WorkerTrace) { @(Get-Content $WorkerTrace) } else { @() }
+        for ($i = $script:traceRead; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -like "*$text*") {
+                $script:traceRead = $i + 1
+                $script:lastLine = $lines[$i]
+                Log "Scrimp showed: $($lines[$i])"
+                $window = $null
+                $until = (Get-Date).AddSeconds(10)
+                while (-not $window -and (Get-Date) -lt $until) {
+                    $window = $UIA::RootElement.FindFirst($Tree::Children, $title)
+                    if (-not $window) { Pause 200 }
+                }
+                return $window
+            }
         }
         Pause 250
     }
@@ -445,6 +463,8 @@ try {
     Log "Integrity: $((& whoami /groups | Select-String 'Mandatory Label') -join '; ')"
     # Every call Explorer's menu makes into Scrimp's DLL, with Scrimp's answers.
     $env:SCRIMP_SHELL_LOG = Join-Path $Out 'shell-trace.txt'
+    # And everything the worker shows, which Wait-Scrimp reads.
+    $env:SCRIMP_WORKER_LOG = $WorkerTrace
     try {
         $object = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'F67547C1-2D5F-491C-A3C3-DF559DC9612D'))
         Log "As an ordinary user, the menu's COM object can be made: $($null -ne $object)"
@@ -576,9 +596,8 @@ try {
         if (-not $progress) { throw 'no progress window' }
         Shot 'progress'
         Choose (Join-Path $root 'Single') 'Scrimp Compress'
-        $deadline = (Get-Date).AddSeconds(15)
-        while ((Words $progress) -notlike '*1 more job is waiting*' -and (Get-Date) -lt $deadline) { Pause 250 }
-        Check 'queue-shown' ((Words $progress) -like '*1 more job is waiting*') (Words $progress)
+        $queued = Wait-Scrimp '1 more job is waiting' 20
+        Check 'queue-shown' ($null -ne $queued) 'the progress never said a job was waiting'
         Shot 'progress-with-queue'
         Press $progress 'Cancel'
         Start-Sleep -Milliseconds 300
