@@ -51,7 +51,7 @@ irm https://raw.githubusercontent.com/markcastle/scrimp/main/install-cli.ps1 | i
 
 🖱️ Prefer a download? Get **Scrimp-windows-x64-setup.exe** from the [latest release](https://github.com/markcastle/scrimp/releases/latest) and run it.
 
-All three check each download against the release's `SHA256SUMS` before installing anything. On Windows 11, the menu is under **Show more options**.
+All three check each download against the release's `SHA256SUMS` before installing anything. On Windows 11, the menu is under **Show more options**, and installing asks once for an administrator: Windows 11 only shows a menu that the whole computer knows about. Scrimp itself still runs as you, and updates don't ask again.
 
 ⚠️ Scrimp isn't code-signed yet, so Windows may warn you about the downloaded installer. To remove Scrimp, use **Installed apps** in Settings.
 

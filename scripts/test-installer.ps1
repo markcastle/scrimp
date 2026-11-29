@@ -55,6 +55,15 @@ Check ((Value "$compressClass\InprocServer32" 'ThreadingModel') -eq 'Apartment')
 Check ((Value $compressVerb 'ExplorerCommandHandler') -eq '{F67547C1-2D5F-491C-A3C3-DF559DC9612D}') "files get Scrimp Compress"
 Check ($null -ne (Value 'Software\Classes\Directory\shell\ScrimpDecompress' 'ExplorerCommandHandler')) "folders get Scrimp Decompress"
 Check ((Value $uninstallKey 'DisplayVersion') -eq $version) "Installed apps shows version $version"
+# Windows 11 and newer need the class known machine-wide too, pointing
+# nowhere. CI runs as administrator, so the installer adds it unasked.
+$machineClass = "HKLM:\$compressClass\InprocServer32"
+$windows11 = [Environment]::OSVersion.Version.Build -ge 22000
+if ($windows11) {
+    $machinePath = (Get-ItemProperty -LiteralPath $machineClass -ErrorAction SilentlyContinue).'(default)'
+    Check ($machinePath -like '*installed-per-user*') "on Windows 11, the menu's class is known machine-wide ($machinePath)"
+    Check (-not (Test-Path -LiteralPath $machinePath)) 'the machine-wide entry points nowhere, so no other user loads this DLL'
+}
 Check ((Value $uninstallKey 'QuietUninstallString') -like '*uninstall.exe" /S') "Installed apps can uninstall quietly"
 
 $afterInstall = UserPath
@@ -78,6 +87,9 @@ Check ($afterUninstall.Value -eq $before.Value) "PATH is exactly as it was befor
 if ($afterUninstall.Value -ne $before.Value) { Write-Host "before: [$($before.Value)]"; Write-Host "after:  [$($afterUninstall.Value)]" }
 Check ($afterUninstall.Kind -eq $before.Kind) "PATH has its original type"
 Check ($null -eq (Value "$compressClass\InprocServer32" '')) "the menu's class is gone"
+if ($windows11) {
+    Check (-not (Test-Path -LiteralPath $machineClass)) "the machine-wide entry is gone"
+}
 Check ($null -eq (Value $compressVerb 'ExplorerCommandHandler')) "the file menu entry is gone"
 Check ($null -eq (Value $uninstallKey 'DisplayName')) "Scrimp is gone from Installed apps"
 foreach ($file in @("$dir\scrimp.exe", "$dir\scrimpw.exe", "$dir\shell")) {

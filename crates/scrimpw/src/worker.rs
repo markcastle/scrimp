@@ -18,6 +18,9 @@ use crate::Args;
 const TITLE: &str = "Scrimp";
 
 pub fn main(args: &Args) -> ExitCode {
+    if args.register_machine || args.unregister_machine {
+        return machine_menu(args);
+    }
     if args.register || args.unregister {
         return menu(args);
     }
@@ -67,6 +70,38 @@ fn clean_old_shells(exe_folder: &Path) {
     for entry in entries.flatten() {
         if entry.file_name() != env!("CARGO_PKG_VERSION") && entry.path().is_dir() {
             let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// The machine-wide half of the menu's registration, which Windows 11
+/// needs (see `scrimp_win::menu`). The installer runs this as
+/// administrator, once.
+fn machine_menu(args: &Args) -> ExitCode {
+    let (done, headline) = if args.unregister_machine {
+        (
+            scrimp_win::menu::unregister_machine(),
+            "Scrimp's machine-wide menu entry is removed",
+        )
+    } else {
+        (
+            scrimp_win::menu::register_machine(),
+            "Scrimp's machine-wide menu entry is in place",
+        )
+    };
+    match done {
+        Ok(()) => {
+            say(args, headline, "", None);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            say(
+                args,
+                "Scrimp couldn't change its machine-wide menu entry",
+                &format!("{e}. This needs an administrator."),
+                None,
+            );
+            ExitCode::from(5)
         }
     }
 }
