@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Scrimp in the right-click menu on Windows 11.** Newer Windows ignored Scrimp's menu, which was registered for your account only. On Windows 11 the installer now asks once, through Windows' administrator prompt, to add a small entry for the whole computer. Scrimp itself still runs as you, and updates don't ask again. Saying no still installs Scrimp; the `scrimp` command works either way.
+
 ### Changed
 
 - **The one-line install now installs the whole app**, the Explorer menu included: `irm https://raw.githubusercontent.com/markcastle/scrimp/main/install.ps1 | iex`. It downloads the installer, checks it against the release's checksums and runs it quietly.

@@ -16,6 +16,8 @@
 //! scrimpw.exe --register           add Scrimp to Explorer's menu for this user
 //! scrimpw.exe --register --add-to-path   and add its folder to the user's PATH (the installer does this)
 //! scrimpw.exe --unregister         take both out again
+//! scrimpw.exe --register-machine   as administrator: the machine-wide entry Windows 11 needs
+//! scrimpw.exe --unregister-machine as administrator: take it out again
 //! ```
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -37,6 +39,8 @@ struct Args {
     register: bool,
     add_to_path: bool,
     unregister: bool,
+    register_machine: bool,
+    unregister_machine: bool,
 }
 
 impl Args {
@@ -49,6 +53,8 @@ impl Args {
                 "--register" => out.register = true,
                 "--add-to-path" => out.add_to_path = true,
                 "--unregister" => out.unregister = true,
+                "--register-machine" => out.register_machine = true,
+                "--unregister-machine" => out.unregister_machine = true,
                 "--jobs-folder" => out.jobs_folder = args.next().map(PathBuf::from),
                 // `--job FILE` names the job just written. Every waiting job
                 // is taken anyway, so the name only needs skipping.
@@ -107,5 +113,7 @@ mod tests {
         assert!(parse(&["--register"]).register);
         assert!(parse(&["--register", "--add-to-path"]).add_to_path);
         assert!(parse(&["--unregister", "--quiet"]).unregister);
+        assert!(parse(&["--register-machine"]).register_machine);
+        assert!(parse(&["--unregister-machine", "--quiet"]).unregister_machine);
     }
 }

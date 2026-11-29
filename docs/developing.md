@@ -153,7 +153,7 @@ Each release carries:
 
 ### The installer
 
-`installer/scrimp.nsi`, built by `scripts/build-installer.sh` in CI and in releases. It installs per user to `%LOCALAPPDATA%\Programs\Scrimp`, with the menu DLL in `shell\<version>\`, because Explorer keeps an old one loaded while a new one installs. It then runs `scrimpw.exe --register --add-to-path`, so the menu and PATH rules are Rust code with tests, not NSIS script. Uninstalling runs `--unregister` and leaves the person's settings in `%LOCALAPPDATA%\Scrimp`.
+`installer/scrimp.nsi`, built by `scripts/build-installer.sh` in CI and in releases. It installs per user to `%LOCALAPPDATA%\Programs\Scrimp`, with the menu DLL in `shell\<version>\`, because Explorer keeps an old one loaded while a new one installs. It then runs `scrimpw.exe --register --add-to-path`, so the menu and PATH rules are Rust code with tests, not NSIS script. On Windows 11 and newer it also runs `scrimpw.exe --register-machine` once, through the administrator prompt, because newer Windows ignores a menu handler known only per user ([docs/windows-api.md](windows-api.md#the-menu-on-windows-11)). Uninstalling runs `--unregister` and leaves the person's settings in `%LOCALAPPDATA%\Scrimp`.
 
 CI's `installer` job runs `scripts/test-installer.ps1`: a silent install into a folder with spaces in its name, a check of every file, registry entry and the PATH, a second install over the top, and an uninstall that must leave PATH exactly as it was.
 

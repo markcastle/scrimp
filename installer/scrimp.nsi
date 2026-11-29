@@ -32,7 +32,10 @@ ManifestDPIAware true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
+!include "WinVer.nsh"
 
+; Scrimp Compress's class ID, from scrimp_core::shell_ids.
+!define COMPRESS_CLSID "{F67547C1-2D5F-491C-A3C3-DF559DC9612D}"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Scrimp"
 
 Name "Scrimp"
@@ -92,6 +95,29 @@ Section "Scrimp"
     SetErrorLevel 5
   ${EndIf}
 
+  ; Windows 11 and newer only use a menu handler that's also known to the
+  ; whole computer. That entry needs an administrator, once: it only names
+  ; Scrimp, pointing nowhere, and Windows still loads the DLL from this
+  ; user's folder, so updates never need it again (docs/windows-api.md).
+  ${WinVerGetBuild} $R0
+  ${If} $R0 >= 22000
+    SetRegView 64
+    ClearErrors
+    ReadRegStr $R1 HKLM "Software\Classes\CLSID\${COMPRESS_CLSID}" ""
+    ${If} ${Errors}
+      ${IfNot} ${Silent}
+        MessageBox MB_ICONINFORMATION "On Windows 11, Scrimp's right-click menu needs a one-time entry for the whole computer, so Windows will ask for an administrator next.$\r$\n$\r$\nScrimp itself still runs as you, and updates won't ask again."
+      ${EndIf}
+      ExecShellWait "runas" "$INSTDIR\scrimpw.exe" "--register-machine --quiet" SW_HIDE
+      ClearErrors
+      ReadRegStr $R1 HKLM "Software\Classes\CLSID\${COMPRESS_CLSID}" ""
+      ${If} ${Errors}
+        MessageBox MB_ICONEXCLAMATION "Without that entry, Scrimp may not appear in Explorer's right-click menu on this computer. The scrimp command still works, and running the installer again offers the entry again." /SD IDOK
+      ${EndIf}
+    ${EndIf}
+    SetRegView default
+  ${EndIf}
+
   ; So Scrimp shows in Installed apps, with its version and an uninstaller.
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Scrimp"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
@@ -109,6 +135,14 @@ SectionEnd
 
 Section "Uninstall"
   ExecWait '"$INSTDIR\scrimpw.exe" --unregister --quiet'
+  ; The machine-wide entry Windows 11 needed, if the installer added it.
+  SetRegView 64
+  ClearErrors
+  ReadRegStr $R1 HKLM "Software\Classes\CLSID\${COMPRESS_CLSID}" ""
+  ${IfNot} ${Errors}
+    ExecShellWait "runas" "$INSTDIR\scrimpw.exe" "--unregister-machine --quiet" SW_HIDE
+  ${EndIf}
+  SetRegView default
   Delete "$INSTDIR\scrimp.exe"
   Delete "$INSTDIR\scrimpw.exe"
   ; Explorer may still have a menu DLL loaded; Windows removes it at the next restart.
